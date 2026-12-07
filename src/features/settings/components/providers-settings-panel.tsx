@@ -47,6 +47,12 @@ export function ProvidersSettingsPanel({
   const modelsQuery = useModelsQuery()
   const capabilities = capabilitiesQuery.data?.providers
   const providers = providersQuery.data?.providers ?? []
+  const sortedProviders = [...providers].sort(
+    (a, b) =>
+      Number(b.systemManaged) - Number(a.systemManaged) ||
+      a.label.localeCompare(b.label) ||
+      a.ref.localeCompare(b.ref),
+  )
   const preferences = providersQuery.data?.preferences
   const models = modelsQuery.data?.models ?? []
   const editor = useProviderEditor({
@@ -139,7 +145,7 @@ export function ProvidersSettingsPanel({
               : 'No providers are configured.'}
           </SettingsEmpty>
         ) : (
-          providers.map((provider) =>
+          sortedProviders.map((provider) =>
             provider.id === editingId ? (
               <div key={provider.ref}>
                 <ProviderSummary provider={provider} models={models} />
