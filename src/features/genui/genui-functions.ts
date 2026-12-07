@@ -1,4 +1,8 @@
 import type { ComputedFunction } from '@json-render/core'
+import {
+  tryEvaluateExpression,
+  type ExpressionValue,
+} from './genui-expressions'
 
 /**
  * Allowlisted `$computed` functions available to generated specs.
@@ -6,7 +10,8 @@ import type { ComputedFunction } from '@json-render/core'
  * These are the only ways a spec can derive values: pure, numeric, bounded
  * functions registered by name. The model references them with
  * `{ "$computed": "name", "args": { ... } }`; args may contain `$state`
- * references. There is deliberately no eval/generic-execution surface.
+ * references. There is deliberately no eval/generic-execution surface: `expr`
+ * runs the sandboxed interpreter in genui-expressions.ts, not JavaScript.
  */
 
 const MAX_ARRAY_ITEMS = 1000
@@ -37,6 +42,27 @@ function round2(value: number): number {
 }
 
 export const genuiComputedFunctions: Record<string, ComputedFunction> = {
+  /**
+   * General-purpose calculation: evaluates a sandboxed expression against the
+   * args bound from state, so a spec can compute anything it can describe
+   * instead of waiting for a named function to exist. On any parse or budget
+   * failure it returns null rather than throwing, which keeps the surrounding
+   * interface renderable.
+   *
+   * Example: {"$computed":"expr","args":{"source":"v * cos(a) * t",
+   * "v":{"$state":"/speed"},"a":{"$state":"/angle"},"t":{"$state":"/time"}}}
+   */
+  expr: (args) => {
+    const source = typeof args.source === 'string' ? args.source : ''
+    if (!source) return null
+    const variables: Record<string, ExpressionValue> = {}
+    for (const [key, value] of Object.entries(args)) {
+      if (key === 'source') continue
+      variables[key] = value as ExpressionValue
+    }
+    const result = tryEvaluateExpression(source, variables)
+    return result.ok ? result.value : null
+  },
   /** Yearly compound-interest projection. rate is a percent (e.g. 5 = 5%). */
   compoundSeries: (args) => {
     const principal = toNumber(args.principal)

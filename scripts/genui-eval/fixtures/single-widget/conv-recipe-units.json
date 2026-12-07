@@ -1,0 +1,24 @@
+{
+  "schema": "kairos-genui-eval-run/1",
+  "id": "conv-recipe-units",
+  "category": "converters",
+  "prompt": "Convert this recipe for me: 2 1/2 cups flour, 1 cup milk, 200 g butter, 3 tbsp sugar. I need grams and millilitres.",
+  "model": "fixture-v1",
+  "endpoint": "replay",
+  "temperature": 0.7,
+  "stream": true,
+  "startedAt": "2025-02-11T09:12:00.000Z",
+  "latencyMs": {
+    "toFirstByte": 180,
+    "toFirstSpecFence": 890,
+    "firstSpecFenceObservable": true,
+    "total": 2410
+  },
+  "usage": {
+    "promptTokens": 2104,
+    "completionTokens": 191,
+    "totalTokens": 2295
+  },
+  "finishReason": "stop",
+  "text": "Here are the metric equivalents, rounded to the nearest gram or millilitre.\n\n```spec\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"conv\"}\n{\"op\":\"add\",\"path\":\"/elements/conv\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"Recipe, converted\",\"variant\":\"plain\"},\"children\":[\"table\"]}}\n{\"op\":\"add\",\"path\":\"/elements/table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[{\"key\":\"item\",\"label\":\"Ingredient\"},{\"key\":\"metric\",\"label\":\"Metric\"}],\"data\":{\"$state\":\"/rows\"}},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/state/rows\",\"value\":[]}\n{\"op\":\"add\",\"path\":\"/state/rows/0\",\"value\":{\"item\":\"Flour, 2 1/2 cups\",\"metric\":\"300 g\"}}\n{\"op\":\"add\",\"path\":\"/state/rows/1\",\"value\":{\"item\":\"Milk, 1 cup\",\"metric\":\"240 ml\"}}\n{\"op\":\"add\",\"path\":\"/state/rows/2\",\"value\":{\"item\":\"Butter, 200 g\",\"metric\":\"200 g\"}}\n{\"op\":\"add\",\"path\":\"/state/rows/3\",\"value\":{\"item\":\"Sugar, 3 tbsp\",\"metric\":\"38 g\"}}\n```\n\nButter at 200 g needs no conversion, and the sugar weighs in at about 38 g.\n"
+}

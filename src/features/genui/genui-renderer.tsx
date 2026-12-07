@@ -55,20 +55,39 @@ function ActionBridge({ bridgeRef }: { bridgeRef: BridgeRef }) {
 
 type ErrorBoundaryProps = {
   children: ReactNode
+  /** Changes whenever the spec changes; a new value clears a previous failure. */
+  resetKey: string
 }
 
 type ErrorBoundaryState = {
   failed: boolean
+  resetKey: string
 }
 
 class GenUIErrorBoundary extends Component<
   ErrorBoundaryProps,
   ErrorBoundaryState
 > {
-  override state: ErrorBoundaryState = { failed: false }
+  override state: ErrorBoundaryState = {
+    failed: false,
+    resetKey: this.props.resetKey,
+  }
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
+  static getDerivedStateFromError(): Partial<ErrorBoundaryState> {
     return { failed: true }
+  }
+
+  // Patches keep arriving while the answer streams, so a failure in one
+  // transient intermediate spec must not poison the rest of the message: a
+  // changed spec gets a fresh attempt instead of the stale error notice.
+  static getDerivedStateFromProps(
+    props: ErrorBoundaryProps,
+    state: ErrorBoundaryState,
+  ): Partial<ErrorBoundaryState> | null {
+    if (props.resetKey !== state.resetKey) {
+      return { failed: false, resetKey: props.resetKey }
+    }
+    return null
   }
 
   override componentDidCatch(error: unknown) {
@@ -102,9 +121,13 @@ export function GenUIRenderer({ spec, loading = false }: GenUIRendererProps) {
       ),
     [],
   )
+  // Cheap structural identity: patches only ever add elements as the answer
+  // streams, so a growing tree retries the boundary without serializing the
+  // whole spec on every tick.
+  const specKey = `${spec.root}:${Object.keys(spec.elements ?? {}).length}`
 
   return (
-    <GenUIErrorBoundary>
+    <GenUIErrorBoundary resetKey={specKey}>
       <JSONUIProvider
         registry={registry}
         initialState={spec.state ?? {}}

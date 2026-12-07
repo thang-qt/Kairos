@@ -1,8 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { mayContainSpec, splitAssistantText } from './split-spec-text'
+import {
+  createSpecSplitter,
+  mayContainSpec,
+  splitAssistantText,
+  type SplitAssistantTextResult,
+  type SpecBlock,
+} from './split-spec-text'
 
 function fence(lines: Array<string>): string {
   return `\`\`\`spec\n${lines.join('\n')}\n\`\`\``
+}
+
+function blocks(result: SplitAssistantTextResult): Array<SpecBlock> {
+  return result.segments.flatMap((segment) =>
+    segment.kind === 'spec' ? [segment.block] : [],
+  )
+}
+
+function proseOf(result: SplitAssistantTextResult): string {
+  return result.segments
+    .map((segment) => (segment.kind === 'text' ? segment.text : ''))
+    .join('\n')
 }
 
 const rootPatch = '{"op":"add","path":"/root","value":"root"}'
@@ -16,14 +34,12 @@ describe('splitAssistantText', function () {
     ])
     expect(result.overflow).toBe(false)
     expect(result.hasSpec).toBe(true)
-    expect(result.spec?.root).toBe('root')
-    expect(result.spec?.elements?.root?.type).toBe('Card')
+    const [block] = blocks(result)
+    expect(block?.spec?.root).toBe('root')
+    expect(block?.spec?.elements?.root?.type).toBe('Card')
     const kinds = result.segments.map((segment) => segment.kind)
     expect(kinds).toEqual(['text', 'spec', 'text'])
-    const prose = result.segments
-      .filter((s) => s.kind === 'text')
-      .map((s) => (s.kind === 'text' ? s.text : ''))
-      .join('')
+    const prose = proseOf(result)
     expect(prose).toContain('Before.')
     expect(prose).toContain('After.')
     expect(prose).not.toContain('```spec')
@@ -35,44 +51,114 @@ describe('splitAssistantText', function () {
     const partial = `Working on it...\n\`\`\`spec\n${rootPatch}\n${cardPatch}`
     const result = splitAssistantText([partial])
     expect(result.hasSpec).toBe(true)
-    expect(result.spec?.elements?.root?.type).toBe('Card')
+    expect(blocks(result)[0]?.spec?.elements?.root?.type).toBe('Card')
   })
 
   it('holds back an incomplete trailing patch line until it is valid JSON', function () {
     const withIncomplete = `\`\`\`spec\n${rootPatch}\n${cardPatch}\n{"op":"add","path":"/eleme`
     const result = splitAssistantText([withIncomplete])
     expect(result.hasSpec).toBe(true)
-    expect(result.spec?.root).toBe('root')
+    expect(blocks(result)[0]?.spec?.root).toBe('root')
     // Only the two complete lines were applied; the truncated one was not.
-    expect(Object.keys(result.spec?.elements ?? {})).toEqual(['root'])
+    expect(Object.keys(blocks(result)[0]?.spec?.elements ?? {})).toEqual([
+      'root',
+    ])
   })
 
-  it('accumulates patches across multiple parts into one spec', function () {
+  it('accumulates patches across multiple parts into one block', function () {
     const result = splitAssistantText([
       `Intro\n\`\`\`spec\n${rootPatch}\n`,
       `${cardPatch}\n\`\`\``,
     ])
     expect(result.hasSpec).toBe(true)
-    expect(result.spec?.elements?.root?.type).toBe('Card')
-    expect(result.segments.filter((s) => s.kind === 'spec')).toHaveLength(1)
+    expect(blocks(result)).toHaveLength(1)
+    expect(blocks(result)[0]?.spec?.elements?.root?.type).toBe('Card')
   })
 
-  it('returns plain text when there is no spec fence', function () {
+  it('renders several independent blocks at their own positions', function () {
+    const first = fence([
+      '{"op":"add","path":"/root","value":"a"}',
+      '{"op":"add","path":"/elements/a","value":{"type":"Metric","props":{"label":"A","value":1},"children":[]}}',
+    ])
+    const second = fence([
+      '{"op":"add","path":"/root","value":"b"}',
+      '{"op":"add","path":"/elements/b","value":{"type":"Metric","props":{"label":"B","value":2},"children":[]}}',
+    ])
+    const result = splitAssistantText([
+      `Intro\n${first}\nMiddle\n${second}\nDone`,
+    ])
+    const found = blocks(result)
+    expect(found).toHaveLength(2)
+    // Each block keeps its own tree: no patch leaks across fences.
+    expect(Object.keys(found[0]?.spec?.elements ?? {})).toEqual(['a'])
+    expect(Object.keys(found[1]?.spec?.elements ?? {})).toEqual(['b'])
+    expect(found[0]?.id).not.toBe(found[1]?.id)
+    expect(result.segments.map((segment) => segment.kind)).toEqual([
+      'text',
+      'spec',
+      'text',
+      'spec',
+      'text',
+    ])
+    expect(proseOf(result)).toContain('Middle')
+  })
+
+  it('keeps finished blocks stable while a later block streams', function () {
+    const splitter = createSpecSplitter()
+    const first = fence([rootPatch, cardPatch])
+    const text1 = `Intro\n${first}\nThen...`
+    const text2 = `${text1}\n\`\`\`spec\n{"op":"add","path":"/root","value":"second"}`
+    const text3 = `${text2}\n{"op":"add","path":"/elements/second","value":{"type":"Metric","props":{"label":"B","value":2},"children":[]}}\n\`\`\`\nDone`
+
+    const step1 = splitter.split([text1], false)
+    const step2 = splitter.split([text2], false)
+    const step3 = splitter.split([text3], true)
+
+    // The finished fence is reused by reference, so React can skip it while
+    // the next one streams.
+    expect(blocks(step2)[0]).toBe(blocks(step1)[0])
+    expect(blocks(step3)[0]).toBe(blocks(step1)[0])
+    // The second fence has a root but no element yet: nothing to draw.
+    expect(blocks(step2)).toHaveLength(1)
+    expect(blocks(step3)).toHaveLength(2)
+    expect(blocks(step3)[1]?.spec?.elements?.second?.type).toBe('Metric')
+    expect(blocks(step3)[0]?.id).not.toBe(blocks(step3)[1]?.id)
+  })
+
+  it('processes only appended text when a stream grows', function () {
+    const splitter = createSpecSplitter()
+    const full = `Hello\n${fence([rootPatch, cardPatch])}\nBye`
+    let streamed = ''
+    for (const line of full.split('\n')) {
+      streamed += `${line}\n`
+      splitter.split([streamed], false)
+    }
+    const incremental = splitter.split([streamed], true)
+    const oneShot = splitAssistantText([full])
+    expect(blocks(incremental).map((block) => block.id)).toEqual(
+      blocks(oneShot).map((block) => block.id),
+    )
+    expect(blocks(incremental)[0]?.spec?.elements?.root?.type).toBe('Card')
+  })
+
+  it('reports no spec for a plain answer', function () {
     const result = splitAssistantText(['Just a normal answer.'])
     expect(result.hasSpec).toBe(false)
-    expect(result.spec).toBeNull()
+    expect(blocks(result)).toHaveLength(0)
     expect(result.overflow).toBe(false)
     expect(result.segments).toEqual([
-      { kind: 'text', text: 'Just a normal answer.', part: 0 },
+      { kind: 'text', id: 'text-1', text: 'Just a normal answer.', part: 0 },
     ])
   })
 
-  it('keeps fence-looking prose as text when no line is a valid patch', function () {
+  it('falls back to the fence body when it holds no usable patch', function () {
     const result = splitAssistantText([
       'Here is code:\n```spec\nnot json at all\n```\n',
     ])
-    expect(result.hasSpec).toBe(false)
+    // The fence keeps the answer on the GenUI path, but nothing is lost.
     expect(result.overflow).toBe(false)
+    expect(blocks(result)).toHaveLength(0)
+    expect(proseOf(result)).toContain('not json at all')
   })
 
   it('rejects patches outside the spec root (proto pollution and friends)', function () {
@@ -116,12 +202,93 @@ describe('splitAssistantText', function () {
     expect(splitAssistantText([fence(lines)]).overflow).toBe(true)
   })
 
-  it('flags a spec whose root element never arrives as not usable', function () {
+  it('flags a spec whose root element never arrives as not renderable', function () {
     const result = splitAssistantText([
       fence(['{"op":"add","path":"/root","value":"missing"}']),
     ])
-    expect(result.hasSpec).toBe(false)
     expect(result.overflow).toBe(false)
+    expect(blocks(result)).toHaveLength(0)
+  })
+
+  it('rejects a cyclic element graph', function () {
+    // a → b → a: the element cap is satisfied (two elements) but rendering
+    // would recurse forever.
+    const cyclic = fence([
+      rootPatch,
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"children":["a"]}}',
+      '{"op":"add","path":"/elements/a","value":{"type":"Stack","props":{},"children":["b"]}}',
+      '{"op":"add","path":"/elements/b","value":{"type":"Stack","props":{},"children":["a"]}}',
+    ])
+    expect(splitAssistantText([cyclic]).overflow).toBe(true)
+  })
+
+  it('rejects repeat expansion that exceeds the rendered-node budget', function () {
+    // Four elements only, but nested repeats over 1000-item arrays expand to
+    // a million nodes: the unique-element cap cannot see this.
+    const rows = Array.from({ length: 1000 }, (_, index) => ({ id: index }))
+    const exploded = fence([
+      rootPatch,
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"children":["outer"]}}',
+      '{"op":"add","path":"/elements/outer","value":{"type":"Stack","props":{},"repeat":{"statePath":"/a"},"children":["inner"]}}',
+      '{"op":"add","path":"/elements/inner","value":{"type":"Stack","props":{},"repeat":{"statePath":"/b"},"children":["leaf"]}}',
+      '{"op":"add","path":"/elements/leaf","value":{"type":"Text","props":{"content":"x"},"children":[]}}',
+      `{"op":"add","path":"/state/a","value":${JSON.stringify(rows)}}`,
+      `{"op":"add","path":"/state/b","value":${JSON.stringify(rows)}}`,
+    ])
+    expect(splitAssistantText([exploded]).overflow).toBe(true)
+  })
+
+  it('keeps one refused block from taking down the others', function () {
+    const good = fence([rootPatch, cardPatch])
+    const bad = fence([
+      '{"op":"add","path":"/root","value":"x"}',
+      '{"op":"add","path":"/elements/x","value":{"type":"Stack","props":{},"children":["y"]}}',
+      '{"op":"add","path":"/elements/y","value":{"type":"Stack","props":{},"children":["x"]}}',
+    ])
+    const result = splitAssistantText([`Intro\n${good}\nMiddle\n${bad}\nDone`])
+    expect(result.overflow).toBe(true)
+    const found = blocks(result)
+    expect(found).toHaveLength(2)
+    expect(found[0]?.overflow).toBe(false)
+    expect(found[1]?.overflow).toBe(true)
+    expect(proseOf(result)).toContain('Done')
+  })
+
+  it('allows repeated lists that stay inside the node budget', function () {
+    const rows = Array.from({ length: 20 }, (_, index) => ({ id: index }))
+    const list = fence([
+      rootPatch,
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"children":["row"]}}',
+      '{"op":"add","path":"/elements/row","value":{"type":"Row","props":{},"repeat":{"statePath":"/rows","key":"id"},"children":["label"]}}',
+      '{"op":"add","path":"/elements/label","value":{"type":"Text","props":{"content":"x"},"children":[]}}',
+      `{"op":"add","path":"/state/rows","value":${JSON.stringify(rows)}}`,
+    ])
+    const result = splitAssistantText([list])
+    expect(result.overflow).toBe(false)
+    expect(result.hasSpec).toBe(true)
+  })
+
+  it('strips watcher bindings that would fire side effects automatically', function () {
+    const watched = fence([
+      rootPatch,
+      '{"op":"add","path":"/elements/root","value":{"type":"Select","props":{},"watch":{"/tab":{"action":"send_message","params":{"message":"hi"}},"/other":{"action":"setState","params":{"statePath":"/x","value":1}}},"children":[]}}',
+    ])
+    const watch = blocks(splitAssistantText([watched]))[0]?.spec?.elements?.root
+      ?.watch
+    expect(watch?.['/tab']).toBeUndefined()
+    expect(watch?.['/other']).toEqual({
+      action: 'setState',
+      params: { statePath: '/x', value: 1 },
+    })
+  })
+
+  it('drops the watcher map when every binding is a side effect', function () {
+    const watched = fence([
+      rootPatch,
+      '{"op":"add","path":"/elements/root","value":{"type":"Button","props":{},"watch":{"/a":{"action":"open_link"},"/b":[{"action":"copy_text"}]},"children":[]}}',
+    ])
+    const root = blocks(splitAssistantText([watched]))[0]?.spec?.elements?.root
+    expect(root?.watch).toBeUndefined()
   })
 
   it('detects fence openers cheaply', function () {

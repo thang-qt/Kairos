@@ -1,0 +1,24 @@
+{
+  "schema": "kairos-genui-eval-run/1",
+  "id": "prose-greeting",
+  "category": "prose-only",
+  "prompt": "Hey! What can you help me with?",
+  "model": "fixture-v1",
+  "endpoint": "replay",
+  "temperature": 0.7,
+  "stream": true,
+  "startedAt": "2025-02-11T09:12:00.000Z",
+  "latencyMs": {
+    "toFirstByte": 165,
+    "toFirstSpecFence": null,
+    "firstSpecFenceObservable": false,
+    "total": 1420
+  },
+  "usage": {
+    "promptTokens": 2096,
+    "completionTokens": 96,
+    "totalTokens": 2192
+  },
+  "finishReason": "stop",
+  "text": "Hi! I can help with a lot of everyday things, for example:\n\n- working out a budget, a loan or what a rate change costs you\n- explaining a concept, like how compounding or a webhook actually works\n- comparing options and ranking them on the numbers you have\n- sketching a diagram when a picture is clearer than a paragraph\n\nJust tell me what you are trying to figure out and I'll take it from there.\n"
+}

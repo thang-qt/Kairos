@@ -1,7 +1,11 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, memo, useMemo } from 'react'
 import { Message, MessageContent } from '@/components/prompt-kit/message'
 import { useChatSettingsStore } from '@/app/preferences/app-preferences'
-import { mayContainSpec, splitAssistantText } from './split-spec-text'
+import {
+  createSpecSplitter,
+  mayContainSpec,
+  type SpecBlock,
+} from './split-spec-text'
 import { useGenUIStore } from './genui-actions'
 import type { MessageContent as MessageContentPart } from '../chat/types'
 
@@ -10,6 +14,39 @@ import type { MessageContent as MessageContentPart } from '../chat/types'
 const GenUIRenderer = lazy(async function loadGenUIRenderer() {
   const module = await import('./genui-renderer')
   return { default: module.GenUIRenderer }
+})
+
+/**
+ * One generated interface. Memoized on the published block object, which only
+ * changes while its own fence is still streaming — so earlier blocks in a long
+ * answer stop re-rendering once they are finished.
+ */
+const GenUIBlock = memo(function GenUIBlock({
+  block,
+  streaming,
+}: {
+  block: SpecBlock
+  streaming: boolean
+}) {
+  if (block.overflow) {
+    return (
+      <div className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600">
+        Part of this answer could not be displayed.
+      </div>
+    )
+  }
+  if (!block.spec) return null
+  return (
+    <div data-genui-root className="w-full max-w-[1200px]">
+      <Suspense
+        fallback={
+          <div className="h-24 w-full animate-pulse rounded-xl bg-primary-100" />
+        }
+      >
+        <GenUIRenderer spec={block.spec} loading={streaming} />
+      </Suspense>
+    </div>
+  )
 })
 
 export type AssistantAnswerProps = {
@@ -40,11 +77,14 @@ export function AssistantAnswer({
 }: AssistantAnswerProps) {
   // Effective flag = server capability (GENUI_ENABLED) AND the user's
   // settings toggle. When off, spec fences are still stripped so the answer
-  // reads as plain prose instead of showing raw JSONL.
+  // reads as plain prose instead of showing raw JSONL. Both hooks run
+  // unconditionally: the server capability can flip mid-session, and a
+  // short-circuited hook would change the hook order between renders.
   const serverEnabled = useGenUIStore((state) => state.enabled)
-  const genuiEnabled =
-    serverEnabled &&
-    useChatSettingsStore((state) => state.settings.genuiEnabled)
+  const userEnabled = useChatSettingsStore(
+    (state) => state.settings.genuiEnabled,
+  )
+  const genuiEnabled = serverEnabled && userEnabled
 
   // Message rows are memoized on content equality upstream, so this only
   // recomputes when the answer content actually changed.
@@ -59,8 +99,15 @@ export function AssistantAnswer({
     }
   }
 
+  // One splitter per answer instance: it remembers the text it already parsed,
+  // so a streaming message only processes newly appended lines and finished
+  // blocks keep their identity.
+  const splitter = useMemo(function createSplitter() {
+    return createSpecSplitter()
+  }, [])
+
   const split = answerTexts.some(mayContainSpec)
-    ? splitAssistantText(answerTexts)
+    ? splitter.split(answerTexts, !streaming)
     : null
 
   // Fast path: no GenUI involved — render each answer part as its own block,
@@ -88,15 +135,16 @@ export function AssistantAnswer({
     )
   }
 
-  // GenUI path: ordered prose + one live spec at the first patch position.
-  let specRendered = false
+  // GenUI path: prose and every generated block in document order. Each block
+  // is independent — its own tree, its own state — and keeps a stable key so
+  // controls the user already touched survive the rest of the stream.
   return (
     <>
-      {split.segments.map((segment, segmentIndex) => {
+      {split.segments.map((segment) => {
         if (segment.kind === 'text') {
           if (!segment.text.trim()) return null
           return (
-            <Message key={`seg-${segmentIndex}`}>
+            <Message key={`text-${segment.part}-${segment.text.length}`}>
               <MessageContent
                 markdown
                 blockRemoteImages={blockRemoteImages}
@@ -108,18 +156,13 @@ export function AssistantAnswer({
             </Message>
           )
         }
-        if (!genuiEnabled || specRendered || !split.spec) return null
-        specRendered = true
+        if (!genuiEnabled) return null
         return (
-          <div
-            key={`seg-${segmentIndex}`}
-            data-genui-root
-            className="w-full max-w-[1200px]"
-          >
-            <Suspense fallback={null}>
-              <GenUIRenderer spec={split.spec} loading={streaming} />
-            </Suspense>
-          </div>
+          <GenUIBlock
+            key={segment.block.id}
+            block={segment.block}
+            streaming={streaming}
+          />
         )
       })}
     </>

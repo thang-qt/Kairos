@@ -37,6 +37,13 @@ const specFence = [
   '```',
 ].join('\n')
 
+const secondSpecFence = [
+  '```spec',
+  '{"op":"add","path":"/root","value":"meter"}',
+  '{"op":"add","path":"/elements/meter","value":{"type":"Metric","props":{"label":"Second block","value":"42%"},"children":[]}}',
+  '```',
+].join('\n')
+
 describe('AssistantAnswer', function () {
   afterEach(function () {
     useGenUIStore.getState().setEnabled(true)
@@ -57,6 +64,36 @@ describe('AssistantAnswer', function () {
     expect(view.container.querySelector('[data-genui-root]')).toBeNull()
     view.unmount()
   })
+
+  it('renders each fence as its own independent block', async function () {
+    const parts = [
+      textPart(
+        `Intro.\n\n${specFence}\n\nBetween.\n\n${secondSpecFence}\n\nOutro.`,
+      ),
+    ]
+    const view = render(
+      <AssistantAnswer
+        parts={parts}
+        answerIndexes={new Set([0])}
+        streaming={false}
+      />,
+    )
+    expect(
+      await screen.findByText('Generated card', {}, { timeout: 10000 }),
+    ).toBeTruthy()
+    expect(
+      await screen.findByText('Second block', {}, { timeout: 10000 }),
+    ).toBeTruthy()
+    // Two roots, not one merged tree.
+    expect(view.container.querySelectorAll('[data-genui-root]')).toHaveLength(2)
+    const text = view.container.textContent ?? ''
+    expect(text).toContain('Intro.')
+    expect(text).toContain('Between.')
+    expect(text).toContain('Outro.')
+    expect(text).not.toContain('```spec')
+    expect(text).not.toContain('"op":"add"')
+    view.unmount()
+  }, 30000)
 
   it('interleaves prose and a live spec, hiding the raw fence', async function () {
     const parts = [

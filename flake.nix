@@ -317,7 +317,7 @@
             prePnpmInstall = ''
               rm -f .npmrc
             '';
-            hash = "sha256-BRMhqANV2ZNDNDR1i/2lLl82QtwxTgwYWBjjHU7umfM=";
+            hash = "sha256-QB444CimpKJ3U8KesjT77YGuv+W5UkKjvGsup1MCaxM=";
           };
 
           postPatch = ''

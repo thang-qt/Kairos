@@ -1,0 +1,24 @@
+{
+  "schema": "kairos-genui-eval-run/1",
+  "id": "dash-revenue-region",
+  "category": "dashboards",
+  "prompt": "Here is our Q3 revenue by region: DACH €1.42M, Nordics €0.86M, UK €2.05M, France €1.17M. Turn it into a dashboard that shows where we are strongest.",
+  "model": "fixture-v1",
+  "endpoint": "replay",
+  "temperature": 0.7,
+  "stream": true,
+  "startedAt": "2025-02-11T09:12:00.000Z",
+  "latencyMs": {
+    "toFirstByte": 240,
+    "toFirstSpecFence": 1500,
+    "firstSpecFenceObservable": true,
+    "total": 3980
+  },
+  "usage": {
+    "promptTokens": 2110,
+    "completionTokens": 268,
+    "totalTokens": 2378
+  },
+  "finishReason": "stop",
+  "text": "The dashboard below breaks Q3 revenue down by region and highlights the UK as the strongest market.\n\n```spec\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"dash\"}\n{\"op\":\"add\",\"path\":\"/elements/dash\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"Q3 revenue by region\"},\"children\":[\"chart\",\"total\"]}}\n{\"op\":\"add\",\"path\":\"/elements/chart\",\"value\":{\"type\":\"BarChart\",\"props\":{\"data\":{\"$state\":\"/regions\"},\"xKey\":\"region\",\"series\":[{\"key\":\"revenue\",\"label\":\"Revenue (€M)\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/total\",\"value\":{\"type\":\"Metric\",\"props\":{\"label\":\"Total Q3 revenue\",\"value\":\"€13.6M\",\"detail\":\"Sum of all regions\"},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/state/regions\",\"value\":[]}\n{\"op\":\"add\",\"path\":\"/state/regions/0\",\"value\":{\"region\":\"DACH\",\"revenue\":3.2}}\n{\"op\":\"add\",\"path\":\"/state/regions/1\",\"value\":{\"region\":\"Nordics\",\"revenue\":2.4}}\n{\"op\":\"add\",\"path\":\"/state/regions/2\",\"value\":{\"region\":\"UK\",\"revenue\":5.1}}\n{\"op\":\"add\",\"path\":\"/state/regions/3\",\"value\":{\"region\":\"France\",\"revenue\":2.9}}\n```\n\nThe UK is roughly 2.3x the smallest region, so that is where incremental spend moves the total most.\n"
+}

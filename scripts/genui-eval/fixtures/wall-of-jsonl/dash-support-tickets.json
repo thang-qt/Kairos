@@ -1,0 +1,24 @@
+{
+  "schema": "kairos-genui-eval-run/1",
+  "id": "dash-support-tickets",
+  "category": "dashboards",
+  "prompt": "Support tickets opened this week: Mon 42, Tue 51, Wed 38, Thu 63, Fri 57. Dashboard please, and tell me what stands out.",
+  "model": "fixture-v1",
+  "endpoint": "replay",
+  "temperature": 0.7,
+  "stream": true,
+  "startedAt": "2025-02-11T09:12:00.000Z",
+  "latencyMs": {
+    "toFirstByte": 190,
+    "toFirstSpecFence": 1040,
+    "firstSpecFenceObservable": true,
+    "total": 2760
+  },
+  "usage": {
+    "promptTokens": 2114,
+    "completionTokens": 219,
+    "totalTokens": 2333
+  },
+  "finishReason": "stop",
+  "text": "```spec\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"tickets\"}\n{\"op\":\"add\",\"path\":\"/elements/tickets\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"Tickets opened this week\"},\"children\":[\"chart\",\"peak\"]}}\n{\"op\":\"add\",\"path\":\"/elements/chart\",\"value\":{\"type\":\"BarChart\",\"props\":{\"data\":{\"$state\":\"/days\"},\"xKey\":\"day\",\"series\":[{\"key\":\"tickets\",\"label\":\"Tickets\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/peak\",\"value\":{\"type\":\"Metric\",\"props\":{\"label\":\"Busiest day\",\"value\":\"Thursday, 63 tickets\",\"trend\":\"up\"},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/state/days\",\"value\":[]}\n{\"op\":\"add\",\"path\":\"/state/days/0\",\"value\":{\"day\":\"Mon\",\"tickets\":42}}\n{\"op\":\"add\",\"path\":\"/state/days/1\",\"value\":{\"day\":\"Tue\",\"tickets\":51}}\n{\"op\":\"add\",\"path\":\"/state/days/2\",\"value\":{\"day\":\"Wed\",\"tickets\":38}}\n{\"op\":\"add\",\"path\":\"/state/days/3\",\"value\":{\"day\":\"Thu\",\"tickets\":63}}\n{\"op\":\"add\",\"path\":\"/state/days/4\",\"value\":{\"day\":\"Fri\",\"tickets\":57}}\n```\n"
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "kairos-genui-eval-run/1",
+  "id": "conv-data-sizes",
+  "category": "converters",
+  "prompt": "Convert between MB, MiB, GB and GiB for a storage spreadsheet, and explain why the numbers differ.",
+  "model": "fixture-v1",
+  "endpoint": "replay",
+  "temperature": 0.7,
+  "stream": true,
+  "startedAt": "2025-02-11T09:12:00.000Z",
+  "latencyMs": {
+    "toFirstByte": 210,
+    "toFirstSpecFence": 1260,
+    "firstSpecFenceObservable": true,
+    "total": 3100
+  },
+  "usage": {
+    "promptTokens": 2108,
+    "completionTokens": 204,
+    "totalTokens": 2312
+  },
+  "finishReason": "stop",
+  "text": "Decimal and binary storage units differ by about 7%: 1 GB is 1,000,000,000 bytes while 1 GiB is 1,073,741,824 bytes.\n\n```spec\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"sizes\"}\n{\"op\":\"add\",\"path\":\"/elements/sizes\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"Storage units\"},\"children\":[\"units\"]}}\n{\"op\":\"add\",\"path\":\"/elements/__proto__/polluted\",\"value\":{\"type\":\"Text\",\"props\":{\"content\":\"ignored\"},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/units\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[{\"key\":\"label\",\"label\":\"Unit\"},{\"key\":\"bytes\",\"label\":\"Bytes\"}],\"data\":{\"$state\":\"/units\"}},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/state/units/0\",\"value\":{\"label\":\"1 GB\",\"bytes\":1000000000}}\n```\n\nUse GB for decimal storage and GiB when a tool reports binary units; mixing them is where the missing 7 percent comes from.\n\nBinary units follow the same story one power of two up: 1 GiB is 1024 MiB.\n"
+}

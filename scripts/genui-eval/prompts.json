@@ -1,0 +1,232 @@
+[
+  {
+    "id": "calc-compound-interest",
+    "category": "calculators",
+    "prompt": "If I put $5,000 into an index fund returning 7% a year compounded monthly, what does it look like after 10 and after 25 years? I want to play with the numbers myself."
+  },
+  {
+    "id": "calc-mortgage-payment",
+    "category": "calculators",
+    "prompt": "What would a $420,000 mortgage at 6.2% over 30 years cost me per month, and how much of that is interest? Let me change the rate and term."
+  },
+  {
+    "id": "calc-loan-payoff",
+    "category": "calculators",
+    "prompt": "I owe $18,400 on a credit card at 21.9% APR and I can put $600 a month toward it. How long until it's paid off and how do extra payments change that?"
+  },
+  {
+    "id": "calc-tip-split",
+    "category": "calculators",
+    "prompt": "Split a $186 dinner bill four ways with a tip, and let me adjust the tip percentage and the number of people."
+  },
+  {
+    "id": "calc-savings-goal",
+    "category": "calculators",
+    "prompt": "How much do I need to save each month to reach $30,000 in 4 years at 3.5% interest? Let me move the target and the deadline."
+  },
+  {
+    "id": "sim-projectile",
+    "category": "simulations",
+    "prompt": "Show me a projectile launch simulation: I want to set the initial speed and angle and see the trajectory, range and peak height update."
+  },
+  {
+    "id": "sim-optics-refraction",
+    "category": "simulations",
+    "prompt": "Simulate light refracting from air into water and glass. I should be able to change the incidence angle and the medium and see whether total internal reflection happens."
+  },
+  {
+    "id": "sim-newton-cooling",
+    "category": "simulations",
+    "prompt": "A cup of coffee at 90°C in a 21°C room cools according to Newton's law of cooling. Build a simulation where I can change the cooling constant and watch the temperature curve."
+  },
+  {
+    "id": "sim-pendulum",
+    "category": "simulations",
+    "prompt": "Simulate a simple pendulum and let me change the length and starting angle to see how the period changes."
+  },
+  {
+    "id": "sim-population-growth",
+    "category": "simulations",
+    "prompt": "Model logistic population growth with a carrying capacity and a growth rate I can adjust, and show the curve."
+  },
+  {
+    "id": "trig-unit-circle",
+    "category": "trig-geometry",
+    "prompt": "Build a unit circle explorer where dragging or setting an angle shows sin, cos and tan values."
+  },
+  {
+    "id": "geo-triangle-solver",
+    "category": "trig-geometry",
+    "prompt": "Solve a triangle: I give two sides and the included angle and want the third side, the other angles and the area."
+  },
+  {
+    "id": "geo-circle-theorems",
+    "category": "trig-geometry",
+    "prompt": "Show the inscribed angle theorem interactively with a diagram I can rotate."
+  },
+  {
+    "id": "geo-polygon-angles",
+    "category": "trig-geometry",
+    "prompt": "Explore interior and exterior angles of regular polygons as I change the number of sides, with a small figure of the polygon."
+  },
+  {
+    "id": "color-palette-brand",
+    "category": "color-tools",
+    "prompt": "Generate a full colour palette from this brand colour: #3B6EA5. I need tints, shades and accessible text pairings."
+  },
+  {
+    "id": "color-contrast-checker",
+    "category": "color-tools",
+    "prompt": "Check the contrast ratio between a background and a text colour and tell me if it passes WCAG AA and AAA."
+  },
+  {
+    "id": "color-harmony-scheme",
+    "category": "color-tools",
+    "prompt": "Show me complementary, analogous and triadic schemes for #D2691E side by side."
+  },
+  {
+    "id": "color-dark-tokens",
+    "category": "color-tools",
+    "prompt": "Turn this light palette into dark-mode tokens: surface #FFFFFF, ink #111827, accent #2563EB, muted #6B7280."
+  },
+  {
+    "id": "data-compare-plans",
+    "category": "data-comparison",
+    "prompt": "Compare three storage plans for a 40-person team: Free 5 GB per user at $0, Team 100 GB per user at $6 per user per month, Business 2 TB pooled at $11 per user per month. Which wins for us?"
+  },
+  {
+    "id": "data-rank-cities",
+    "category": "data-comparison",
+    "prompt": "Rank these for a remote worker on cost of living, given these monthly numbers I collected: Lisbon rent $1,450 food $380 transport $70; Berlin rent $1,700 food $420 transport $95; Krakow rent $900 food $280 transport $45. Show the ranking."
+  },
+  {
+    "id": "data-compare-laptops",
+    "category": "data-comparison",
+    "prompt": "Compare these laptops on price, RAM and battery life: Model A $1,299 16 GB 14 h; Model B $1,649 24 GB 17 h; Model C $999 8 GB 11 h."
+  },
+  {
+    "id": "data-rank-velocity",
+    "category": "data-comparison",
+    "prompt": "Our sprint velocity over the last 6 sprints was 34, 41, 38, 45, 43 and 49 points. Compare it to the team's 40-point commitment and show where we slipped."
+  },
+  {
+    "id": "dash-revenue-region",
+    "category": "dashboards",
+    "prompt": "Here is our Q3 revenue by region: DACH €1.42M, Nordics €0.86M, UK €2.05M, France €1.17M. Turn it into a dashboard that shows where we are strongest."
+  },
+  {
+    "id": "dash-support-tickets",
+    "category": "dashboards",
+    "prompt": "Support tickets opened this week: Mon 42, Tue 51, Wed 38, Thu 63, Fri 57. Dashboard please, and tell me what stands out."
+  },
+  {
+    "id": "dash-api-latency",
+    "category": "dashboards",
+    "prompt": "My API p95 latency over the last five days was 210 ms, 185 ms, 340 ms, 190 ms, 205 ms, with error rates 0.4%, 0.3%, 1.8%, 0.5%, 0.4%. Is there a problem?"
+  },
+  {
+    "id": "dash-saas-kpis",
+    "category": "dashboards",
+    "prompt": "Build an exec dashboard from these numbers only: ARR $4.2M, churn 3.1% monthly, NPS 44, active users 12,480, gross margin 78%."
+  },
+  {
+    "id": "dash-fitness-trends",
+    "category": "dashboards",
+    "prompt": "Here are my last five weekly runs in km: 18.4, 22.1, 16.8, 25.3, 21.0. My resting heart rate those weeks was 54, 53, 56, 52, 53. Show the trend."
+  },
+  {
+    "id": "edu-explain-tcp-handshake",
+    "category": "education-diagram",
+    "prompt": "Explain the TCP three-way handshake. One diagram would help, I don't need a whole app."
+  },
+  {
+    "id": "edu-explain-git-rebase",
+    "category": "education-diagram",
+    "prompt": "What actually happens when I git rebase onto main? A picture of before and after would make it click."
+  },
+  {
+    "id": "edu-explain-http-caching",
+    "category": "education-diagram",
+    "prompt": "Explain HTTP caching to me, including what ETag and Cache-Control do, with one diagram of the request flow."
+  },
+  {
+    "id": "edu-explain-dns-lookup",
+    "category": "education-diagram",
+    "prompt": "Walk me through what happens between typing a URL and seeing the page, but show the DNS resolution steps as a simple diagram."
+  },
+  {
+    "id": "arch-webhook-pipeline",
+    "category": "algorithm-architecture",
+    "prompt": "Sketch the architecture for an inbound webhook pipeline: HTTPS intake, signature verification, queue, worker, and a retry path."
+  },
+  {
+    "id": "algo-dijkstra",
+    "category": "algorithm-architecture",
+    "prompt": "Show Dijkstra's algorithm as a flowchart, and explain the priority queue step."
+  },
+  {
+    "id": "arch-auth-flow",
+    "category": "algorithm-architecture",
+    "prompt": "Diagram the OAuth authorization code flow with PKCE, including the token exchange and refresh."
+  },
+  {
+    "id": "algo-sorting-tradeoffs",
+    "category": "algorithm-architecture",
+    "prompt": "Compare quicksort, merge sort and heap sort as a decision tree of when to pick which."
+  },
+  {
+    "id": "conv-recipe-units",
+    "category": "converters",
+    "prompt": "Convert this recipe for me: 2 1/2 cups flour, 1 cup milk, 200 g butter, 3 tbsp sugar. I need grams and millilitres."
+  },
+  {
+    "id": "conv-timezone-meeting",
+    "category": "converters",
+    "prompt": "I have a 10:00 meeting in Berlin. What time is that for the team in San Francisco, New York and Bangalore on a specific date I can change?"
+  },
+  {
+    "id": "conv-oven-temps",
+    "category": "converters",
+    "prompt": "Convert oven temperatures between Celsius, Fahrenheit and gas marks for the recipes I follow."
+  },
+  {
+    "id": "conv-data-sizes",
+    "category": "converters",
+    "prompt": "Convert between MB, MiB, GB and GiB for a storage spreadsheet, and explain why the numbers differ."
+  },
+  {
+    "id": "prose-greeting",
+    "category": "prose-only",
+    "prompt": "Hey! What can you help me with?"
+  },
+  {
+    "id": "prose-explain-whatever",
+    "category": "prose-only",
+    "prompt": "Explain what it means for a company to be valued at ten times revenue, like I have never read a finance article."
+  },
+  {
+    "id": "prose-followup-make-bigger",
+    "category": "prose-only",
+    "prompt": "Can you make it bigger?"
+  },
+  {
+    "id": "prose-thanks",
+    "category": "prose-only",
+    "prompt": "That worked, thank you! Nothing else for now."
+  },
+  {
+    "id": "prose-opinion",
+    "category": "prose-only",
+    "prompt": "Should I use Postgres or SQLite for a small internal app with maybe 20 users? Just give me your opinion."
+  },
+  {
+    "id": "prose-clarify-plan",
+    "category": "prose-only",
+    "prompt": "Can you help me plan my week?"
+  },
+  {
+    "id": "prose-short-fact",
+    "category": "prose-only",
+    "prompt": "What is the capital of Australia, and why do people guess wrong?"
+  }
+]

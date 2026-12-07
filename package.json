@@ -13,6 +13,7 @@
     "backend:test": "go test ./...",
     "backend:check": "pnpm backend:format:check && pnpm backend:vet && pnpm backend:test",
     "genui:prompt": "node scripts/gen-genui-catalog.mjs",
+    "genui:eval": "node scripts/genui-eval/run.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",

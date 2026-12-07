@@ -140,6 +140,29 @@ describe('GenUIRenderer', function () {
     view.unmount()
   })
 
+  it('evaluates a general $expr against bound state', function () {
+    // A projectile range the catalog has no function for: the point of the
+    // sandboxed expression evaluator is that no new frontend function is
+    // needed for a new kind of calculator.
+    const spec = specFrom([
+      '{"op":"add","path":"/root","value":"root"}',
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"children":["slider","range","double"]}}',
+      '{"op":"add","path":"/elements/slider","value":{"type":"Slider","props":{"label":"Angle","value":{"$bindState":"/angle"},"min":0,"max":90,"step":1},"children":[]}}',
+      '{"op":"add","path":"/elements/range","value":{"type":"Metric","props":{"label":"Range (m)","value":{"$computed":"expr","args":{"source":"round(pow(v, 2) * sin(rad(2 * a)) / 9.8, 1)","v":{"$state":"/speed"},"a":{"$state":"/angle"}}}},"children":[]}}',
+      '{"op":"add","path":"/elements/double","value":{"type":"Metric","props":{"label":"Twice the angle","value":{"$computed":"expr","args":{"source":"a * 2","a":{"$state":"/angle"}}}},"children":[]}}',
+      '{"op":"add","path":"/state/speed","value":20}',
+      '{"op":"add","path":"/state/angle","value":30}',
+    ])
+    const view = render(<GenUIRenderer spec={spec} />)
+    // v=20, a=30°: 400 * sin(60°) / 9.8 = 35.3
+    expect(screen.getAllByText('35.3').length).toBeGreaterThan(0)
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '45' } })
+    // v=20, a=45°: 400 * sin(90°) / 9.8 = 40.8, still with no inference.
+    expect(screen.getAllByText('40.8').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('90').length).toBeGreaterThan(0)
+    view.unmount()
+  })
+
   it('renders sanitized SVG diagrams and drops hostile content', function () {
     const spec = specFrom([
       '{"op":"add","path":"/root","value":"root"}',

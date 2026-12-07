@@ -1,0 +1,24 @@
+{
+  "schema": "kairos-genui-eval-run/1",
+  "id": "calc-compound-interest",
+  "category": "calculators",
+  "prompt": "If I put $5,000 into an index fund returning 7% a year compounded monthly, what does it look like after 10 and after 25 years? I want to play with the numbers myself.",
+  "model": "fixture-v1",
+  "endpoint": "replay",
+  "temperature": 0.7,
+  "stream": true,
+  "startedAt": "2025-02-11T09:12:00.000Z",
+  "latencyMs": {
+    "toFirstByte": 210,
+    "toFirstSpecFence": 1180,
+    "firstSpecFenceObservable": true,
+    "total": 6420
+  },
+  "usage": {
+    "promptTokens": 2140,
+    "completionTokens": 486,
+    "totalTokens": 2626
+  },
+  "finishReason": "stop",
+  "text": "Here is a compound-interest calculator you can drive yourself. Move the deposit, rate or term and the projected balance updates in place.\n\n```spec\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"Compound interest\"},\"children\":[\"deposit\",\"rate\",\"years\",\"balance\"]}}\n{\"op\":\"add\",\"path\":\"/elements/deposit\",\"value\":{\"type\":\"Slider\",\"props\":{\"label\":\"Initial deposit\",\"value\":{\"$bindState\":\"/deposit\"},\"min\":500,\"max\":50000,\"step\":500},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/rate\",\"value\":{\"type\":\"Slider\",\"props\":{\"label\":\"Annual rate %\",\"value\":{\"$bindState\":\"/rate\"},\"min\":1,\"max\":12,\"step\":0.1},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/years\",\"value\":{\"type\":\"Slider\",\"props\":{\"label\":\"Years\",\"value\":{\"$bindState\":\"/years\"},\"min\":1,\"max\":40,\"step\":1},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/balance\",\"value\":{\"type\":\"Metric\",\"props\":{\"label\":\"Balance after term\",\"value\":{\"$computed\":\"expr\",\"args\":{\"source\":\"formatNumber(round(deposit * pow(1 + rate / 100 / 12, years * 12)), 0)\",\"deposit\":{\"$state\":\"/deposit\"},\"rate\":{\"$state\":\"/rate\"},\"years\":{\"$state\":\"/years\"}}},\"detail\":\"Compounded monthly\"},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/state/deposit\",\"value\":5000}\n{\"op\":\"add\",\"path\":\"/state/rate\",\"value\":7}\n{\"op\":\"add\",\"path\":\"/state/years\",\"value\":10}\n```\n\nAt 7% compounded monthly the $5,000 becomes roughly $10,047 after ten years, and the milestones below show how much of that is time rather than contributions:\n\n```spec\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"milestones\"}\n{\"op\":\"add\",\"path\":\"/elements/milestones\",\"value\":{\"type\":\"Stack\",\"props\":{},\"children\":[\"heading\",\"table\"]}}\n{\"op\":\"add\",\"path\":\"/elements/heading\",\"value\":{\"type\":\"Heading\",\"props\":{\"content\":\"Milestones at 7%\",\"level\":\"3\"},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[{\"key\":\"year\",\"label\":\"Year\"},{\"key\":\"balance\",\"label\":\"Balance\"}],\"data\":{\"$state\":\"/milestones\"}},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/state/milestones\",\"value\":[]}\n{\"op\":\"add\",\"path\":\"/state/milestones/0\",\"value\":{\"year\":10,\"balance\":10047}}\n{\"op\":\"add\",\"path\":\"/state/milestones/1\",\"value\":{\"year\":25,\"balance\":29087}}\n```\n\nThe ten-year number is close to double; the twenty-five-year number is roughly six times the deposit, which is why the term matters more than the rate.\n"
+}

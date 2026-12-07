@@ -24,12 +24,30 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { HugeiconsIcon } from '@hugeicons/react'
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import {
+  AlertCircleIcon,
+  AlertDiamondIcon,
   ArrowDown01Icon,
+  ArrowRight01Icon,
   ArrowUp01Icon,
+  Calendar01Icon,
+  Cancel01Icon,
+  ChartLineData01Icon,
+  CheckmarkCircle02Icon,
+  Clock01Icon,
+  DatabaseIcon,
+  GlobeIcon,
+  InformationCircleIcon,
   LinkSquare02Icon,
+  Mail01Icon,
   MinusSignIcon,
+  Search01Icon,
+  Settings01Icon,
+  SourceCodeIcon,
+  SparklesIcon,
+  SquareLock01Icon,
+  UserIcon,
 } from '@hugeicons/core-free-icons'
 import { genuiCatalog, type SvgShape } from './catalog'
 import {
@@ -115,6 +133,25 @@ function useChartPalette(): Array<string> {
 
 function paletteColor(palette: Array<string>, index: number): string {
   return palette[index % palette.length] ?? themeColor('--color-primary-600')
+}
+
+// Column counts a generated Grid collapses through as its own container
+// narrows. Literal class strings so Tailwind emits the container queries.
+const GRID_COLUMNS_CLASS: Record<number, string> = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-1 @min-[20rem]:grid-cols-2',
+  3: 'grid-cols-1 @min-[20rem]:grid-cols-2 @min-[38rem]:grid-cols-3',
+  4: 'grid-cols-1 @min-[20rem]:grid-cols-2 @min-[38rem]:grid-cols-4',
+  5: 'grid-cols-1 @min-[20rem]:grid-cols-2 @min-[38rem]:grid-cols-3 @min-[54rem]:grid-cols-5',
+  6: 'grid-cols-1 @min-[20rem]:grid-cols-2 @min-[38rem]:grid-cols-3 @min-[54rem]:grid-cols-6',
+}
+
+function gridColumnCount(props: { columns: number }): number {
+  return Math.max(1, Math.min(6, Math.floor(props.columns) || 1))
+}
+
+function gridColumnsClass(columns: number): string {
+  return GRID_COLUMNS_CLASS[columns] ?? 'grid-cols-1'
 }
 
 function asText(value: unknown): string {
@@ -249,6 +286,68 @@ const justifyClass = {
   between: 'justify-between',
 } as const
 
+// Box radius scale: lg matches the Card chrome (rounded-xl) so a styled Box
+// lines up with the built-in surfaces, md matches the input chrome.
+const radiusClass = {
+  none: 'rounded-none',
+  sm: 'rounded-sm',
+  md: 'rounded-lg',
+  lg: 'rounded-xl',
+  full: 'rounded-full',
+} as const
+
+// aspectRatio is width/height (1.5 means 3:2). Clamped so a bad value cannot
+// collapse the element to zero height.
+function aspectRatioStyle(
+  ratio: number | null | undefined,
+): CSSProperties | undefined {
+  if (typeof ratio !== 'number' || !Number.isFinite(ratio)) return undefined
+  return { aspectRatio: Math.max(0.1, Math.min(10, ratio)) }
+}
+
+function clampSize(
+  value: number | null | undefined,
+  min: number,
+  max: number,
+): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.max(min, Math.min(max, Math.round(value)))
+}
+
+// The only glyphs generated UI can render. A name outside this map renders
+// nothing, so a spec can never pull an arbitrary icon or markup into the page.
+// A Map (not an object) so inherited keys such as "constructor" miss too.
+const ICON_GLYPHS = new Map<string, IconSvgElement>([
+  ['check', CheckmarkCircle02Icon],
+  ['alert', AlertCircleIcon],
+  ['warning', AlertDiamondIcon],
+  ['info', InformationCircleIcon],
+  ['arrow-right', ArrowRight01Icon],
+  ['clock', Clock01Icon],
+  ['calendar', Calendar01Icon],
+  ['chart', ChartLineData01Icon],
+  ['code', SourceCodeIcon],
+  ['database', DatabaseIcon],
+  ['globe', GlobeIcon],
+  ['lock', SquareLock01Icon],
+  ['mail', Mail01Icon],
+  ['search', Search01Icon],
+  ['settings', Settings01Icon],
+  ['sparkles', SparklesIcon],
+  ['user', UserIcon],
+  ['x', Cancel01Icon],
+])
+
+// Tones are palette text colors only (the app is monochrome by design), with
+// stronger ink for higher emphasis — the same scale Badge uses for its fills.
+const iconToneClass = {
+  neutral: 'text-primary-900',
+  info: 'text-primary-600',
+  success: 'text-primary-700',
+  warning: 'text-primary-500',
+  danger: 'text-primary-950',
+} as const
+
 function FieldLabel({
   label,
   id,
@@ -371,6 +470,52 @@ function useCartesianProps(xKey: string) {
   }
 }
 
+/**
+ * Pixel box for an Image: explicit width/height (clamped) plus an optional
+ * aspect ratio. Shared by the image and its fallback so the message does not
+ * jump when a source is rejected or fails.
+ */
+function imageFrameStyle(props: {
+  width: number | null
+  height: number | null
+  aspectRatio: number | null
+}): CSSProperties {
+  const style: CSSProperties = {}
+  const width = clampSize(props.width, 16, 2000)
+  const height = clampSize(props.height, 16, 2000)
+  if (width !== null) style.width = width
+  if (height !== null) style.height = height
+  return { ...style, ...aspectRatioStyle(props.aspectRatio) }
+}
+
+/**
+ * Muted stand-in for an Image whose URL was rejected or failed to load. Never
+ * an <img>: a rejected source must not reach the DOM at all.
+ */
+function ImageFallback({
+  alt,
+  message,
+  style,
+}: {
+  alt: string
+  message: string
+  style: CSSProperties
+}) {
+  return (
+    <div
+      className="flex min-h-16 w-full min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border border-dashed border-primary-300 bg-primary-100 px-3 py-4 text-center"
+      style={style}
+    >
+      <span className="text-xs text-pretty text-primary-600">{message}</span>
+      {alt && (
+        <span className="line-clamp-2 text-xs text-pretty text-primary-600">
+          {alt}
+        </span>
+      )}
+    </div>
+  )
+}
+
 export const { registry, handlers } = defineRegistry(genuiCatalog, {
   components: {
     // ------------------------------------------------------------------ layout
@@ -409,18 +554,25 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
       </div>
     ),
     Grid: ({ props, children }) => (
+      // The column count is a maximum: generated UI is rendered inside the
+      // message column, which narrows with the sidebar and on mobile, so the
+      // grid collapses through container queries instead of viewport widths.
       <div
         className={cn(
-          'grid min-w-0',
+          '@container min-w-0',
           props.padding && paddingClass[props.padding],
         )}
-        style={{
-          gridTemplateColumns: `repeat(${Math.max(1, Math.min(6, Math.floor(props.columns) || 1))}, minmax(0, 1fr))`,
-          ...gapStyle(props.gap),
-          ...sizingStyle(props.width, props.maxWidth),
-        }}
+        style={sizingStyle(props.width, props.maxWidth)}
       >
-        {children}
+        <div
+          className={cn(
+            'grid min-w-0',
+            gridColumnsClass(gridColumnCount(props)),
+          )}
+          style={gapStyle(props.gap)}
+        >
+          {children}
+        </div>
       </div>
     ),
     Card: ({ props, children }) => {
@@ -465,6 +617,37 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
         </div>
       )
     },
+    Box: ({ props, children }) => {
+      // One div with explicit knobs, deliberately: composition over another
+      // widget. Surfaces reuse Card's palette — "subtle"/"surface" are the same
+      // tinted fills Card uses, "outline" is a border with no fill, "plain" (the
+      // default) adds no chrome at all.
+      const surface = props.surface ?? 'plain'
+      const bordered =
+        props.border === true ||
+        surface === 'subtle' ||
+        surface === 'surface' ||
+        surface === 'outline'
+      return (
+        <div
+          className={cn(
+            'min-w-0',
+            props.padding && paddingClass[props.padding],
+            props.radius && radiusClass[props.radius],
+            bordered && 'border border-primary-200',
+            surface === 'subtle' && 'bg-primary-100',
+            surface === 'surface' && 'bg-primary-50',
+            props.clipChildren && 'overflow-hidden',
+          )}
+          style={{
+            ...sizingStyle(props.width, props.maxWidth),
+            ...aspectRatioStyle(props.aspectRatio),
+          }}
+        >
+          {children}
+        </div>
+      )
+    },
     Divider: () => <div className="h-px w-full bg-primary-200" />,
     Spacer: ({ props }) => (
       <div
@@ -476,7 +659,7 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
     Heading: ({ props }) => {
       const level = props.level ?? '2'
       const className = cn(
-        'text-balance font-medium tracking-tight text-primary-900',
+        'text-balance font-medium text-primary-900',
         level === '1' && 'text-xl',
         level === '2' && 'text-lg',
         level === '3' && 'text-base',
@@ -494,7 +677,10 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
       }
     },
     Text: ({ props }) => (
-      <p
+      // The catalog advertises inline Markdown (**bold**, links), so route the
+      // content through the shared renderer rather than printing delimiters.
+      // Remote images stay blocked: generated text must not start requests.
+      <Markdown
         className={cn(
           'text-pretty text-primary-900',
           props.muted && 'text-primary-600',
@@ -502,9 +688,10 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
           props.size === 'sm' && 'text-sm',
           props.size === 'lg' && 'text-base',
         )}
+        blockRemoteImages
       >
         {asText(props.content)}
-      </p>
+      </Markdown>
     ),
     Markdown: ({ props }) => (
       <Markdown className="text-sm text-pretty text-primary-900">
@@ -1035,6 +1222,71 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
             return renderSanitizedShape(shape, index)
           })}
         </svg>
+      )
+    },
+
+    // -------------------------------------------------------------- primitives
+    Icon: ({ props }) => {
+      const glyph = ICON_GLYPHS.get(asText(props.name))
+      // Unknown names render nothing: the allowlist is the contract.
+      if (!glyph) return null
+      const size = clampSize(props.size, 12, 48) ?? 20
+      const label = asText(props.label).trim()
+      return (
+        <HugeiconsIcon
+          icon={glyph}
+          size={size}
+          strokeWidth={1.5}
+          role={label ? 'img' : undefined}
+          aria-label={label || undefined}
+          aria-hidden={label ? undefined : true}
+          className={cn('shrink-0', iconToneClass[props.tone ?? 'neutral'])}
+        />
+      )
+    },
+    Image: ({ props }) => {
+      // Generated UI must not be able to point the browser at data:, blob:,
+      // file: or a relative source, so every URL goes through the same http(s)
+      // sanitizer the Link component uses.
+      const src = sanitizeExternalUrl(props.src)
+      const alt = asText(props.alt)
+      const frame = imageFrameStyle(props)
+      // Track the failed source instead of a boolean so a later patch with a
+      // new src retries the image, without an effect.
+      const [failedSrc, setFailedSrc] = useState<string | null>(null)
+      if (!src) {
+        return (
+          <ImageFallback
+            alt={alt}
+            message="This image URL is not allowed."
+            style={frame}
+          />
+        )
+      }
+      if (failedSrc === src) {
+        return (
+          <ImageFallback
+            alt={alt}
+            message="This image could not be loaded."
+            style={frame}
+          />
+        )
+      }
+      return (
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          onError={() => setFailedSrc(src)}
+          className={cn(
+            'block min-w-0 max-w-full border-0',
+            props.rounded && 'rounded-lg',
+          )}
+          style={{ ...frame, objectFit: props.fit ?? 'cover' }}
+        />
       )
     },
   },

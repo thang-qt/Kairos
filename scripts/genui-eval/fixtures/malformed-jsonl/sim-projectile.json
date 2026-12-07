@@ -1,0 +1,24 @@
+{
+  "schema": "kairos-genui-eval-run/1",
+  "id": "sim-projectile",
+  "category": "simulations",
+  "prompt": "Show me a projectile launch simulation: I want to set the initial speed and angle and see the trajectory, range and peak height update.",
+  "model": "fixture-v1",
+  "endpoint": "replay",
+  "temperature": 0.7,
+  "stream": true,
+  "startedAt": "2025-02-11T09:12:00.000Z",
+  "latencyMs": {
+    "toFirstByte": 205,
+    "toFirstSpecFence": 1320,
+    "firstSpecFenceObservable": true,
+    "total": 3320
+  },
+  "usage": {
+    "promptTokens": 2122,
+    "completionTokens": 212,
+    "totalTokens": 2334
+  },
+  "finishReason": "stop",
+  "text": "Here is a projectile setup with speed and angle controls plus the resulting trajectory summary.\n\n```spec\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"Projectile launch\"},\"children\":[\"speed\",\"angle\",\"trajectory\"]}}\n{\"op\":\"add\",\"path\":\"/elements/speed\",\"value\":{\"type\":\"Slider\",\"props\":{\"label\":\"Speed\",\"value\":{\"$bindState\":\"/speed\"},\"min\":5,\"max\":60,\"step\":1},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/angle\",\"value\":{\"type\":\"Slider\",\"props\":{\"label\":\"Angle\",\"value\":{\"$bindState\":\"/angle\"},\"min\":5,\"max\":85,\"step\":1},\"children\":[]}},\n{\"op\":\"add\",\"path\":\"/elements/trajectory\",\"value\":{\"type\":\"Stack\",\"props\":{},\"children\":[\"path\"]}}\n{\"op\":\"add\",\"path\":\"/state/speed\",\"value\":30}\n{\"op\":\"add\",\"path\":\"/state/angle\",\"value\":45}\n```\n\nSet the angle first: it changes the range far more than the speed does.\n"
+}

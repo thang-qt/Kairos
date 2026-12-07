@@ -1,0 +1,24 @@
+{
+  "schema": "kairos-genui-eval-run/1",
+  "id": "calc-tip-split",
+  "category": "calculators",
+  "prompt": "Split a $186 dinner bill four ways with a tip, and let me adjust the tip percentage and the number of people.",
+  "model": "fixture-v1",
+  "endpoint": "replay",
+  "temperature": 0.7,
+  "stream": true,
+  "startedAt": "2025-02-11T09:12:00.000Z",
+  "latencyMs": {
+    "toFirstByte": 175,
+    "toFirstSpecFence": 860,
+    "firstSpecFenceObservable": true,
+    "total": 2950
+  },
+  "usage": {
+    "promptTokens": 2112,
+    "completionTokens": 231,
+    "totalTokens": 2343
+  },
+  "finishReason": "stop",
+  "text": "A $186 bill split four ways with an 18% tip comes to $54.87 each.\n\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"tip\"}\n{\"op\":\"add\",\"path\":\"/elements/tip\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"Tip split\"},\"children\":[\"amount\",\"people\",\"tipPercent\",\"each\"]}}\n{\"op\":\"add\",\"path\":\"/elements/amount\",\"value\":{\"type\":\"Slider\",\"props\":{\"label\":\"Bill total\",\"value\":{\"$bindState\":\"/amount\"},\"min\":20,\"max\":400,\"step\":1},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/people\",\"value\":{\"type\":\"Slider\",\"props\":{\"label\":\"People\",\"value\":{\"$bindState\":\"/people\"},\"min\":1,\"max\":10,\"step\":1},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/tipPercent\",\"value\":{\"type\":\"Slider\",\"props\":{\"label\":\"Tip %\",\"value\":{\"$bindState\":\"/tipPercent\"},\"min\":0,\"max\":30,\"step\":1},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/each\",\"value\":{\"type\":\"Metric\",\"props\":{\"label\":\"Each pays\",\"value\":{\"$computed\":\"expr\",\"args\":{\"source\":\"formatNumber(amount * (1 + tipPercent / 100) / people, 2)\",\"amount\":{\"$state\":\"/amount\"},\"people\":{\"$state\":\"/people\"},\"tipPercent\":{\"$state\":\"/tipPercent\"}}},\"detail\":\"Including tip\"},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/state/amount\",\"value\":186}\n{\"op\":\"add\",\"path\":\"/state/people\",\"value\":4}\n{\"op\":\"add\",\"path\":\"/state/tipPercent\",\"value\":18}\n\nMove any slider and everyone's share updates without another round trip.\n"
+}

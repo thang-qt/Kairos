@@ -1,0 +1,24 @@
+{
+  "schema": "kairos-genui-eval-run/1",
+  "id": "prose-explain-whatever",
+  "category": "prose-only",
+  "prompt": "Explain what it means for a company to be valued at ten times revenue, like I have never read a finance article.",
+  "model": "fixture-v1",
+  "endpoint": "replay",
+  "temperature": 0.7,
+  "stream": true,
+  "startedAt": "2025-02-11T09:12:00.000Z",
+  "latencyMs": {
+    "toFirstByte": 190,
+    "toFirstSpecFence": 940,
+    "firstSpecFenceObservable": true,
+    "total": 2680
+  },
+  "usage": {
+    "promptTokens": 2098,
+    "completionTokens": 172,
+    "totalTokens": 2270
+  },
+  "finishReason": "stop",
+  "text": "Ten times revenue is a shortcut for \"the whole company is worth ten times what it sells in a year\".\n\n```spec\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"explain\"}\n{\"op\":\"add\",\"path\":\"/elements/explain\",\"value\":{\"type\":\"Card\",\"props\":{\"title\":\"10× revenue\"},\"children\":[\"metric\",\"note\"]}}\n{\"op\":\"add\",\"path\":\"/elements/metric\",\"value\":{\"type\":\"Metric\",\"props\":{\"label\":\"Revenue multiple\",\"value\":\"10×\",\"detail\":\"Valuation ÷ annual revenue\"},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note\",\"value\":{\"type\":\"Text\",\"props\":{\"content\":\"A company selling $10M a year would be valued at $100M.\"},\"children\":[]}}\n```\n\nSo a business with $10M of annual revenue would be valued around $100M, and investors pay that because they expect it to keep growing.\n"
+}

@@ -1,8 +1,9 @@
 import {
   applySpecPatch,
-  createMixedStreamParser,
+  parseSpecStreamLine,
   type Spec,
   type SpecStreamLine,
+  type UIElement,
 } from '@json-render/core'
 
 /**
@@ -16,19 +17,43 @@ import {
  */
 
 export type AssistantSegment =
-  | { kind: 'text'; text: string; part: number }
-  | { kind: 'spec'; part: number }
+  | { kind: 'text'; id: string; text: string; part: number }
+  | { kind: 'spec'; part: number; block: SpecBlock }
+
+/**
+ * One independent generated interface. An answer may contain several: each
+ * fence is its own tree with its own root, elements and state, rendered at its
+ * own position in the message.
+ */
+export type SpecBlock = {
+  /** Stable for the life of the fence, so React state survives streaming. */
+  id: string
+  /** The block's own spec, or null while it has nothing renderable yet. */
+  spec: Spec | null
+  /** Patches can still arrive for this fence while the answer streams. */
+  streaming: boolean
+  /** The fence was refused (hostile, malformed or over budget) and is hidden. */
+  overflow: boolean
+}
 
 export type SplitAssistantTextResult = {
   segments: Array<AssistantSegment>
-  /** Cumulative spec built from all patch lines seen so far, null when none. */
-  spec: Spec | null
   hasSpec: boolean
-  /**
-   * True when the spec had to be dropped (malicious or oversized output).
-   * Callers should fall back to rendering the raw text so nothing is lost.
-   */
+  /** True when at least one fence was refused; the remaining blocks still render. */
   overflow: boolean
+}
+
+export type SpecSplitter = {
+  /**
+   * Appends any new text in `parts` and returns the current segmentation.
+   * Finished blocks are reused by reference, so only the fence that is still
+   * streaming costs anything to re-derive. `final` releases the last
+   * unterminated line once the answer stops streaming.
+   */
+  split: (
+    parts: ReadonlyArray<string>,
+    final?: boolean,
+  ) => SplitAssistantTextResult
 }
 
 // Bounds that keep a hostile or runaway generation from exhausting the client.
@@ -36,7 +61,14 @@ const MAX_PATCHES = 4000
 const MAX_ELEMENTS = 400
 const MAX_PATCH_BYTES = 64 * 1024
 const MAX_SPEC_DEPTH = 24
+// Budgets on the *rendered* tree: a repeat over a long array multiplies a
+// single element into thousands of nodes, which the element cap cannot see.
+const MAX_EXPANDED_NODES = 5000
+const MAX_REPEAT_ITEMS = 1000
 const MAX_TOTAL_TEXT_BYTES = 512 * 1024
+// Each block is a separate renderer with its own state store, so the number of
+// blocks in one answer is capped too.
+const MAX_BLOCKS = 12
 const ALLOWED_PATCH_OPS = new Set([
   'add',
   'remove',
@@ -75,105 +107,431 @@ function isSafePatch(patch: SpecStreamLine): boolean {
   return true
 }
 
-function specDepth(spec: Spec): number {
-  const elements = spec.elements ?? {}
-  let maxDepth = 0
-  const visited = new Set<string>()
-  function walk(key: string, depth: number) {
-    if (visited.has(key)) return
-    visited.add(key)
-    if (depth > maxDepth) maxDepth = depth
-    if (depth > MAX_SPEC_DEPTH) return
-    const element = elements[key]
-    const children = Array.isArray(element?.children) ? element.children : []
-    for (const child of children) {
-      if (typeof child === 'string') walk(child, depth + 1)
-    }
+type SpecGraph = {
+  /** Deepest element path in the tree. */
+  depth: number
+  /** Nodes the renderer would mount once `repeat` is expanded. */
+  expanded: number
+  /** A child references one of its own ancestors, so the tree recurses. */
+  cyclic: boolean
+  /** Set when the walk had to stop early to stay bounded. */
+  runaway: boolean
+}
+
+/** Resolve a JSON Pointer against the spec state (arrays supported). */
+function readStatePointer(state: unknown, pointer: string): unknown {
+  let current: unknown = state
+  for (const segment of pointer.split('/').slice(1)) {
+    if (current === null || typeof current !== 'object') return undefined
+    const key = segment.replace(/~1/g, '/').replace(/~0/g, '~')
+    current = (current as Record<string, unknown>)[key]
   }
-  if (typeof spec.root === 'string' && spec.root) walk(spec.root, 1)
-  return maxDepth
+  return current
 }
 
 /**
- * Split answer text parts into ordered prose/spec segments and one cumulative
- * spec. Parts are fed through a single parser in order, so patch lines from
- * different parts accumulate into the same spec (the model emits one logical
- * stream; parts are just content-entry boundaries). A ```spec fence must live
- * within a single part to be recognized — an interrupted fence simply remains
- * prose.
+ * How many times an element's children are repeated. `{ $item }` paths read an
+ * array that only exists inside a parent's repeat scope, so they cannot be
+ * sized here; the enclosing multiplier still accounts for them.
  */
-export function splitAssistantText(
-  parts: ReadonlyArray<string>,
-): SplitAssistantTextResult {
-  const spec: Spec = { root: '', elements: {} }
+function repeatFactor(element: UIElement | undefined, state: unknown): number {
+  const statePath = element?.repeat?.statePath
+  if (typeof statePath !== 'string') return 1
+  const value = readStatePointer(state, statePath)
+  if (!Array.isArray(value)) return 1
+  return Math.max(1, Math.min(value.length, MAX_REPEAT_ITEMS))
+}
+
+/**
+ * Measures the spec as a tree rather than as a key set: cycles are rejected
+ * outright and budget checks count the nodes that would actually render, so a
+ * small element map cannot expand into a pathological list.
+ */
+function measureSpecGraph(spec: Spec): SpecGraph {
+  const elements = (spec.elements ?? {}) as Record<
+    string,
+    UIElement | undefined
+  >
+  const graph: SpecGraph = {
+    depth: 0,
+    expanded: 0,
+    cyclic: false,
+    runaway: false,
+  }
+  const path: Array<string> = []
+
+  function walk(key: string, depth: number, multiplier: number) {
+    if (graph.cyclic || graph.runaway) return
+    if (path.includes(key)) {
+      graph.cyclic = true
+      return
+    }
+    const element = elements[key]
+    if (!element) return
+    graph.depth = Math.max(graph.depth, depth)
+    if (depth > MAX_SPEC_DEPTH) return
+    const scale = multiplier * repeatFactor(element, spec.state)
+    graph.expanded += scale
+    if (graph.expanded > MAX_EXPANDED_NODES) {
+      graph.runaway = true
+      return
+    }
+    path.push(key)
+    const children = Array.isArray(element.children) ? element.children : []
+    for (const child of children) {
+      if (typeof child === 'string') walk(child, depth + 1, scale)
+    }
+    path.pop()
+  }
+
+  if (typeof spec.root === 'string' && spec.root) walk(spec.root, 1, 1)
+  return graph
+}
+
+/** Actions a watcher may fire: local state edits only, never side effects. */
+const WATCH_SAFE_ACTIONS = new Set(['setState', 'pushState', 'removeState'])
+
+/**
+ * Watchers fire automatically whenever watched state changes, so they must
+ * never reach actions that leave the interface: `send_message` starts another
+ * inference, `open_link` navigates, `copy_text` writes the clipboard. Those
+ * stay bound to real user events (`on.press`), where intent is explicit.
+ */
+function sanitizeWatchActions(spec: Spec): void {
+  const elements = (spec.elements ?? {}) as Record<
+    string,
+    UIElement | undefined
+  >
+  for (const element of Object.values(elements)) {
+    if (!element?.watch) continue
+    for (const [statePath, binding] of Object.entries(element.watch)) {
+      const bindings = Array.isArray(binding) ? binding : [binding]
+      const safe = bindings.filter((entry) =>
+        WATCH_SAFE_ACTIONS.has(entry.action),
+      )
+      if (safe.length === bindings.length) continue
+      if (safe.length === 0) {
+        delete element.watch[statePath]
+      } else {
+        element.watch[statePath] = safe
+      }
+    }
+    if (Object.keys(element.watch).length === 0) delete element.watch
+  }
+}
+
+type BlockState = {
+  id: string
+  spec: Spec
+  patchCount: number
+  overflow: boolean
+  closed: boolean
+  /** Raw fence body, kept so unusable fences can fall back to prose. */
+  raw: string
+  /** Published snapshot, rebuilt only when the block actually changed. */
+  published: SpecBlock | null
+}
+
+type Piece =
+  | { kind: 'text'; id: string; text: string }
+  | { kind: 'spec'; block: BlockState }
+
+type PartState = {
+  /** Text already fed to this part, so appends can be processed incrementally. */
+  text: string
+  buffer: string
+  pieces: Array<Piece>
+  /** Number of prose pieces created so far, used for stable React keys. */
+  textCount: number
+}
+
+type SplitterState = {
+  parts: Array<PartState | undefined>
+  /** Fence state is shared across parts: a fence may span content entries. */
+  inFence: boolean
+  current: BlockState | null
+  loose: BlockState | null
+  blockCount: number
+  textBytes: number
+  textOverflow: boolean
+}
+
+function isEmptySpec(spec: Spec): boolean {
+  const root = spec.root
+  return typeof root !== 'string' || !root || !spec.elements?.[root]
+}
+
+/**
+ * Snapshot of a block for the renderer. Finished blocks keep the same object,
+ * so React can skip re-rendering them while a later fence streams.
+ */
+function publishBlock(block: BlockState): SpecBlock {
+  if (block.published) return block.published
+  let spec: Spec | null = null
+  if (!block.overflow) {
+    // Watchers are re-sanitized here because patches can replace an element
+    // wholesale after the fence was parsed.
+    sanitizeWatchActions(block.spec)
+    if (!isEmptySpec(block.spec)) {
+      spec = {
+        root: block.spec.root,
+        elements: block.spec.elements ?? {},
+        state: block.spec.state,
+      }
+    }
+  }
+  block.published = {
+    id: block.id,
+    spec,
+    streaming: !block.closed,
+    overflow: block.overflow,
+  }
+  return block.published
+}
+
+function createBlock(id: string): BlockState {
+  return {
+    id,
+    spec: { root: '', elements: {} },
+    patchCount: 0,
+    overflow: false,
+    closed: false,
+    raw: '',
+    published: null,
+  }
+}
+
+function applyBlockPatch(block: BlockState, patch: SpecStreamLine): void {
+  if (block.overflow) return
+  block.patchCount += 1
+  if (block.patchCount > MAX_PATCHES || !isSafePatch(patch)) {
+    block.overflow = true
+    block.published = null
+    return
+  }
+  try {
+    applySpecPatch(block.spec, patch)
+  } catch {
+    // A malformed patch must never break rendering; skip it.
+    return
+  }
+  const elementCount = Object.keys(block.spec.elements ?? {}).length
+  const graph = measureSpecGraph(block.spec)
+  if (
+    elementCount > MAX_ELEMENTS ||
+    graph.cyclic ||
+    graph.runaway ||
+    graph.depth > MAX_SPEC_DEPTH
+  ) {
+    block.overflow = true
+  }
+  block.published = null
+}
+
+function pushText(state: SplitterState, part: PartState, line: string): void {
+  state.textBytes += line.length + 1
+  if (state.textBytes > MAX_TOTAL_TEXT_BYTES) {
+    state.textOverflow = true
+    return
+  }
+  const last = part.pieces[part.pieces.length - 1]
+  if (last && last.kind === 'text') {
+    last.text += `${line}\n`
+    return
+  }
+  part.textCount += 1
+  part.pieces.push({
+    kind: 'text',
+    id: `text-${part.textCount}`,
+    text: `${line}\n`,
+  })
+}
+
+function openBlock(state: SplitterState, part: PartState): void {
+  state.blockCount += 1
+  if (state.blockCount > MAX_BLOCKS) {
+    state.current = null
+    return
+  }
+  const block = createBlock(`block-${state.blockCount}`)
+  state.current = block
+  part.pieces.push({ kind: 'spec', block })
+}
+
+function ensureLooseBlock(state: SplitterState, part: PartState): BlockState {
+  if (state.loose) return state.loose
+  state.blockCount += 1
+  const block = createBlock(`block-${state.blockCount}`)
+  block.closed = true
+  state.loose = block
+  part.pieces.push({ kind: 'spec', block })
+  return block
+}
+
+function processLine(
+  state: SplitterState,
+  part: PartState,
+  line: string,
+): void {
+  const trimmed = line.trim()
+  if (!state.inFence && trimmed.startsWith('```spec')) {
+    state.inFence = true
+    openBlock(state, part)
+    return
+  }
+  if (state.inFence && trimmed === '```') {
+    state.inFence = false
+    if (state.current) {
+      state.current.closed = true
+      state.current.published = null
+    }
+    state.current = null
+    return
+  }
+  if (state.inFence) {
+    // Inside a fence nothing is ever shown as prose: an unparseable or
+    // half-written patch line is simply dropped.
+    const patch = parseSpecStreamLine(trimmed)
+    if (patch && state.current) {
+      applyBlockPatch(state.current, patch)
+      return
+    }
+    if (state.current && state.current.raw.length < MAX_PATCH_BYTES) {
+      state.current.raw += `${line}\n`
+    }
+    return
+  }
+  if (!trimmed) {
+    pushText(state, part, '')
+    return
+  }
+  // Patches outside a fence still render (models occasionally forget the
+  // fence); anything else is prose.
+  const patch = parseSpecStreamLine(trimmed)
+  if (patch) {
+    applyBlockPatch(ensureLooseBlock(state, part), patch)
+    return
+  }
+  pushText(state, part, line)
+}
+
+function assemble(state: SplitterState): SplitAssistantTextResult {
   const segments: Array<AssistantSegment> = []
   let hasSpec = false
   let overflow = false
-  let patchCount = 0
-  let textBytes = 0
-  let currentPart = 0
-
-  const parser = createMixedStreamParser({
-    onText(text) {
-      if (!text) return
-      textBytes += text.length
-      if (textBytes > MAX_TOTAL_TEXT_BYTES) {
-        overflow = true
-        return
+  for (let index = 0; index < state.parts.length; index += 1) {
+    const part = state.parts[index]
+    if (!part) continue
+    for (const piece of part.pieces) {
+      if (piece.kind === 'text') {
+        const text = piece.text.replace(/\n+$/, '')
+        if (!text.trim()) continue
+        segments.push({ kind: 'text', id: piece.id, text, part: index })
+        continue
       }
-      segments.push({ kind: 'text', text, part: currentPart })
-    },
-    onPatch(patch) {
-      if (overflow) return
-      patchCount += 1
-      if (patchCount > MAX_PATCHES || !isSafePatch(patch)) {
-        overflow = true
-        return
+      // Any fence makes this the GenUI rendering path, even before its first
+      // patch lands: that keeps raw patch lines out of the answer.
+      hasSpec = true
+      const blockState = piece.block
+      // A closed fence that never produced a usable tree (the model wrote
+      // prose or a code sample in a ```spec block) falls back to that text
+      // instead of vanishing.
+      if (
+        !blockState.overflow &&
+        blockState.closed &&
+        isEmptySpec(blockState.spec) &&
+        blockState.raw.trim()
+      ) {
+        segments.push({
+          kind: 'text',
+          id: `${blockState.id}-raw`,
+          text: blockState.raw.replace(/\n+$/, ''),
+          part: index,
+        })
+        continue
       }
-      try {
-        applySpecPatch(spec, patch)
-      } catch {
-        // A malformed patch must never break rendering; skip it.
-        return
-      }
-      const elementCount = Object.keys(spec.elements ?? {}).length
-      if (elementCount > MAX_ELEMENTS || specDepth(spec) > MAX_SPEC_DEPTH) {
-        overflow = true
-        return
-      }
-      if (!hasSpec) {
-        hasSpec = true
-        segments.push({ kind: 'spec', part: currentPart })
-      }
-    },
-  })
-
-  for (let index = 0; index < parts.length; index += 1) {
-    const part = parts[index]
-    if (typeof part !== 'string' || part.length === 0) continue
-    currentPart = index
-    if (overflow) break
-    // Terminate the part's last line so the scanner classifies it; parts are
-    // rendered as separate blocks anyway, so the newline is invisible.
-    parser.push(part.endsWith('\n') ? part : `${part}\n`)
+      const block = publishBlock(blockState)
+      if (block.overflow) overflow = true
+      // A refused block still gets a segment so the UI can say the interface
+      // was dropped; an in-flight block with nothing to draw yet stays hidden.
+      if (!block.spec && !block.overflow) continue
+      segments.push({ kind: 'spec', part: index, block })
+    }
   }
-  if (!overflow) parser.flush()
+  return { segments, hasSpec, overflow }
+}
 
-  if (overflow) {
-    return { segments: [], spec: null, hasSpec: false, overflow: true }
-  }
-
-  const usable =
-    hasSpec &&
-    typeof spec.root === 'string' &&
-    Boolean(spec.elements?.[spec.root])
-
+function createState(): SplitterState {
   return {
-    segments,
-    spec: usable ? spec : null,
-    hasSpec: usable,
-    overflow: false,
+    parts: [],
+    inFence: false,
+    current: null,
+    loose: null,
+    blockCount: 0,
+    textBytes: 0,
+    textOverflow: false,
   }
+}
+
+/**
+ * Builds a streaming splitter. Each call only processes text appended since the
+ * previous call, so a long answer costs nothing extra per render, and each
+ * ```spec fence becomes an independent block with its own tree and state.
+ *
+ * `final` releases the last unterminated line: while streaming, a partial line
+ * is held back so half-written prose or JSON never renders.
+ */
+export function createSpecSplitter(): SpecSplitter {
+  const state = createState()
+
+  function split(
+    parts: ReadonlyArray<string>,
+    final = false,
+  ): SplitAssistantTextResult {
+    for (let index = 0; index < parts.length; index += 1) {
+      const text = typeof parts[index] === 'string' ? parts[index] : ''
+      let part = state.parts[index]
+      // A part that shrank or changed identity means the caller switched to a
+      // different message: reparse that part from scratch.
+      if (!part || !text.startsWith(part.text)) {
+        part = { text: '', buffer: '', pieces: [], textCount: 0 }
+        state.parts[index] = part
+      }
+      const current: PartState = part
+      if (text.length > current.text.length) {
+        current.buffer += text.slice(current.text.length)
+        current.text = text
+      }
+      const lines = current.buffer.split('\n')
+      if (final) {
+        current.buffer = ''
+      } else {
+        current.buffer = lines.pop() ?? ''
+      }
+      for (const line of lines) processLine(state, current, line)
+      // A complete patch line (or fence marker) is applied as soon as it
+      // arrives even without its newline; anything else waits, so a
+      // half-written line never renders as prose. This runs after the
+      // complete lines so a fence opener is always seen first.
+      if (!final) {
+        const tail = current.buffer.trim()
+        if (tail && (tail.startsWith('```') || parseSpecStreamLine(tail))) {
+          processLine(state, current, current.buffer)
+          current.buffer = ''
+        }
+      }
+    }
+    return assemble(state)
+  }
+
+  return { split }
+}
+
+/** One-shot split for callers that already have the whole answer. */
+export function splitAssistantText(
+  parts: ReadonlyArray<string>,
+): SplitAssistantTextResult {
+  return createSpecSplitter().split(parts, true)
 }
 
 /** True when the text contains at least one spec fence opener. Cheap pre-check. */
