@@ -170,7 +170,8 @@ func (driver *OpenAICompatibleDriver) generateResponses(ctx context.Context, pro
 			delta.Phase = phases[event.ItemID]
 			result.TextSegments = appendTextSegment(result.TextSegments, event.Delta, delta.Phase, event.ItemID)
 			delta.TextSegments = result.TextSegments
-		case "response.reasoning_summary_text.delta":
+		// OpenAI streams reasoning as summary deltas, Mistral as reasoning text deltas.
+		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 			result.ThinkingText += event.Delta
 			delta.Thinking = event.Delta
 		case "response.output_item.added":

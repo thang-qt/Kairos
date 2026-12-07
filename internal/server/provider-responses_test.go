@@ -65,3 +65,42 @@ func TestResponsesStreamWithoutCompletionFails(t *testing.T) {
 		t.Fatal("truncated response was reported completed")
 	}
 }
+
+func TestResponsesStreamAcceptsReasoningDeltaEventNames(t *testing.T) {
+	for _, name := range []string{"response.reasoning_summary_text.delta", "response.reasoning_text.delta"} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.Header().Set("Content-Type", "text/event-stream")
+				for _, event := range []string{
+					fmt.Sprintf(`{"type":%q,"item_id":"reasoning","delta":"look "}`, name),
+					fmt.Sprintf(`{"type":%q,"item_id":"reasoning","delta":"closer"}`, name),
+					// Mistral also sends the full reasoning text once the stream for the item ends.
+					`{"type":"response.reasoning_text.done","item_id":"reasoning","text":"look closer"}`,
+					`{"type":"response.output_text.delta","delta":"answer"}`,
+					`{"type":"response.unknown_future_event","delta":"ignored"}`,
+					`{"type":"response.completed","response":{"model":"test-model","usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}`,
+				} {
+					fmt.Fprintf(writer, "data: %s\n\n", event)
+				}
+			}))
+			defer server.Close()
+			driver := &OpenAICompatibleDriver{httpClient: server.Client()}
+			provider := resolvedProvider{BaseURL: server.URL, APIKey: "test", Record: ProviderRecord{Kind: openAIResponsesProviderKind}}
+			thinking, text := "", ""
+			result, err := driver.GenerateChatStream(context.Background(), provider, ChatGenerationRequest{Model: "test-model"}, func(delta ChatGenerationDelta) error {
+				thinking += delta.Thinking
+				text += delta.Text
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if thinking != "look closer" || text != "answer" {
+				t.Fatalf("streamed thinking=%q text=%q", thinking, text)
+			}
+			if result.ThinkingText != "look closer" || result.OutputText != "answer" || result.TotalTokens != 5 {
+				t.Fatalf("result=%#v", result)
+			}
+		})
+	}
+}
