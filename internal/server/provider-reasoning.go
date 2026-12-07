@@ -3,9 +3,49 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 )
+
+const mistralProviderHost = "mistral.ai"
+
+// Mistral exposes the API-wide effort enum but its reasoning models only accept
+// low, medium and high, so clamp the remaining levels to the nearest supported one.
+func normalizeMistralReasoningEffort(value string) string {
+	switch effort := normalizeReasoningEffort(value); effort {
+	case "none", "minimal":
+		return "low"
+	case "xhigh", "max":
+		return "high"
+	default:
+		return effort
+	}
+}
+
+func isMistralProviderEndpoint(baseURL string) bool {
+	parsed, err := url.Parse(normalizeOpenAIBaseURL(baseURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	return host == mistralProviderHost || strings.HasSuffix(host, "."+mistralProviderHost)
+}
+
+// withProviderReasoningEffort expresses the requested reasoning effort in levels the
+// target provider accepts. Providers reached over an OpenAI-compatible endpoint keep
+// the effort untouched because their accepted levels vary per model.
+func withProviderReasoningEffort(provider resolvedProvider, request ChatGenerationRequest) ChatGenerationRequest {
+	if request.Advanced == nil || request.Advanced.Reasoning == nil || !isMistralProviderEndpoint(provider.BaseURL) {
+		return request
+	}
+	advanced := *request.Advanced
+	reasoning := *advanced.Reasoning
+	reasoning.Effort = normalizeMistralReasoningEffort(reasoning.Effort)
+	advanced.Reasoning = &reasoning
+	request.Advanced = &advanced
+	return request
+}
 
 func validateReasoningOptions(model ProviderModel, advanced *ChatAdvancedOptions) error {
 	if advanced == nil || advanced.Reasoning == nil {

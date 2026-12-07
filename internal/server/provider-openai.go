@@ -69,6 +69,7 @@ func (driver *OpenAICompatibleDriver) GenerateChatStream(
 	request ChatGenerationRequest,
 	onDelta func(delta ChatGenerationDelta) error,
 ) (ChatGenerationResult, error) {
+	request = withProviderReasoningEffort(provider, request)
 	if provider.Record.UseResponsesAPI || provider.Record.Kind == openAIResponsesProviderKind {
 		return driver.generateResponses(ctx, provider, request, onDelta)
 	}
@@ -341,7 +342,9 @@ func (accumulator *openAIStreamAccumulator) addChunk(chunk openai.ChatCompletion
 				}
 			}
 		}
-		if choice.Delta.Content != "" {
+		if parts, typedContent := openAIChunkContentParts(choice.Delta); typedContent {
+			accumulator.applyContentParts(parts, &delta)
+		} else if choice.Delta.Content != "" {
 			accumulator.text.WriteString(choice.Delta.Content)
 			delta.Text += choice.Delta.Content
 		}
@@ -350,6 +353,52 @@ func (accumulator *openAIStreamAccumulator) addChunk(chunk openai.ChatCompletion
 		}
 	}
 	return delta
+}
+
+// openAIChunkContentPart covers the typed content chunks Mistral streams while it is
+// thinking: {"type":"thinking","thinking":[{"type":"text","text":"..."}]} followed by
+// {"type":"text","text":"..."}. The SDK types chunk delta content as a string, so the
+// chunk array only survives in the raw field of the decoded chunk.
+type openAIChunkContentPart struct {
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	Thinking []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"thinking"`
+}
+
+func openAIChunkContentParts(delta openai.ChatCompletionChunkChoiceDelta) ([]openAIChunkContentPart, bool) {
+	raw := strings.TrimSpace(delta.JSON.Content.Raw())
+	if !strings.HasPrefix(raw, "[") {
+		return nil, false
+	}
+	var parts []openAIChunkContentPart
+	if err := json.Unmarshal([]byte(raw), &parts); err != nil {
+		return nil, false
+	}
+	return parts, true
+}
+
+func (accumulator *openAIStreamAccumulator) applyContentParts(parts []openAIChunkContentPart, delta *ChatGenerationDelta) {
+	for _, part := range parts {
+		switch part.Type {
+		case "thinking":
+			for _, inner := range part.Thinking {
+				if inner.Text == "" {
+					continue
+				}
+				accumulator.thinking.WriteString(inner.Text)
+				delta.Thinking += inner.Text
+			}
+		case "text":
+			if part.Text == "" {
+				continue
+			}
+			accumulator.text.WriteString(part.Text)
+			delta.Text += part.Text
+		}
+	}
 }
 
 func (accumulator *openAIStreamAccumulator) mergeToolCalls(toolCalls []openai.ChatCompletionChunkChoiceDeltaToolCall) []ProviderToolCall {

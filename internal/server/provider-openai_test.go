@@ -193,3 +193,78 @@ func TestChatCompletionsFinishReasons(t *testing.T) {
 		})
 	}
 }
+
+func TestChatCompletionsStreamsThinkingContent(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		events   []string
+		thinking string
+		text     string
+	}{
+		{
+			name: "typed thinking chunks",
+			events: []string{
+				`{"choices":[{"index":0,"delta":{"role":"assistant","content":[{"type":"thinking","thinking":[{"type":"text","text":"weigh "}]}]}}]}`,
+				`{"choices":[{"index":0,"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"options"}]}]}}]}`,
+				`{"choices":[{"index":0,"delta":{"content":[{"type":"thinking","thinking":[]},{"type":"text","text":"Answer"}]}}]}`,
+				`{"choices":[{"index":0,"delta":{"content":" here"}}]}`,
+			},
+			thinking: "weigh options",
+			text:     "Answer here",
+		},
+		{
+			name: "plain string content",
+			events: []string{
+				`{"choices":[{"index":0,"delta":{"content":"plain "}}]}`,
+				`{"choices":[{"index":0,"delta":{"content":"answer"}}]}`,
+			},
+			text: "plain answer",
+		},
+		{
+			name: "bracketed string content stays answer text",
+			events: []string{
+				`{"choices":[{"index":0,"delta":{"content":"[\"a\", \"b\"]"}}]}`,
+			},
+			text: `["a", "b"]`,
+		},
+		{
+			name: "reasoning content field",
+			events: []string{
+				`{"choices":[{"index":0,"delta":{"reasoning_content":"hmm "}}]}`,
+				`{"choices":[{"index":0,"delta":{"reasoning_content":"ok"}}]}`,
+				`{"choices":[{"index":0,"delta":{"content":"done"}}]}`,
+			},
+			thinking: "hmm ok",
+			text:     "done",
+		},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.Header().Set("Content-Type", "text/event-stream")
+				for _, event := range scenario.events {
+					fmt.Fprintf(writer, "data: %s\n\n", event)
+				}
+				fmt.Fprint(writer, `data: {"object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":9,"total_tokens":16}}`+"\n\n")
+				fmt.Fprint(writer, `data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n")
+				fmt.Fprint(writer, "data: [DONE]\n\n")
+			}))
+			defer server.Close()
+			driver := &OpenAICompatibleDriver{httpClient: server.Client()}
+			thinking, text := "", ""
+			result, err := driver.GenerateChatStream(context.Background(), resolvedProvider{BaseURL: server.URL}, ChatGenerationRequest{Model: "test-model"}, func(delta ChatGenerationDelta) error {
+				thinking += delta.Thinking
+				text += delta.Text
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if thinking != scenario.thinking || text != scenario.text {
+				t.Fatalf("streamed thinking=%q text=%q", thinking, text)
+			}
+			if result.OutputText != scenario.text || result.TotalTokens != 16 {
+				t.Fatalf("result=%#v", result)
+			}
+		})
+	}
+}
