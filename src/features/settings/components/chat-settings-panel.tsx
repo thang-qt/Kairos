@@ -5,6 +5,7 @@ import { clearPersistedQueryCache } from '@/lib/persisted-query-cache'
 import {
   appQueryKeys,
   updateChatSettingsPreferences,
+  useCapabilitiesQuery,
   useChatSettingsPreferencesQuery,
   useModelsQuery,
 } from '@/lib/app-api'
@@ -39,6 +40,8 @@ export function ChatSettingsPanel() {
   const models = modelsQuery.data?.models ?? []
   const preferences = modelsQuery.data?.preferences
   const capabilities = modelsQuery.data?.capabilities
+  const appCapabilities = useCapabilitiesQuery().data
+  const serverGenuiEnabled = appCapabilities?.genui?.enabled !== false
   const defaultModelId = preferences?.defaultModelId
   const defaults = chatSettingsQuery.data?.defaultSettings
   const error = preferencesMutation.error ?? defaultsMutation.error
@@ -101,6 +104,26 @@ export function ChatSettingsPanel() {
         {cacheError ? (
           <SettingsNotice tone="error">{cacheError}</SettingsNotice>
         ) : null}
+      </SettingsSection>
+
+      <SettingsSection title="Generative UI">
+        <SettingsRow
+          label="Interactive responses"
+          description={
+            !serverGenuiEnabled
+              ? 'Generative interfaces are turned off by your server administrator.'
+              : 'Let the assistant compose interactive cards, charts, forms and diagrams inside answers. Turn off to always get plain text.'
+          }
+        >
+          <Switch
+            aria-label="Interactive responses"
+            checked={localSettings.genuiEnabled && serverGenuiEnabled}
+            disabled={!serverGenuiEnabled}
+            onCheckedChange={(checked) =>
+              updateLocalSettings({ genuiEnabled: checked })
+            }
+          />
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title="Model">

@@ -99,6 +99,7 @@ func NewApp(config Config) (*App, error) {
 	mcp.conversations = conversations
 	runtime := NewAgentRuntime(db, conversations, providers, webTools)
 	runtime.mcp = mcp
+	runtime.SetGenUIEnabled(config.GenUIEnabled)
 
 	app := &App{
 		mcp:           mcp,
@@ -124,6 +125,9 @@ func NewApp(config Config) (*App, error) {
 			Models: ModelCapabilities{
 				CanSelectModel:     true,
 				DefaultModelLocked: config.LockChatModel,
+			},
+			GenUI: GenUICapabilities{
+				Enabled: config.GenUIEnabled,
 			},
 		},
 	}

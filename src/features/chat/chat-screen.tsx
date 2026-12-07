@@ -49,7 +49,15 @@ import { AppShell } from '@/components/app-shell'
 import { GlobalShortcuts } from '@/components/global-shortcuts'
 import { useConversationExport } from '@/features/chat/export/use-conversation-export'
 import { useChatSettings } from '@/app/preferences/app-preferences'
-import { useChatSettingsPreferencesQuery, useModelsQuery } from '@/lib/app-api'
+import {
+  useCapabilitiesQuery,
+  useChatSettingsPreferencesQuery,
+  useModelsQuery,
+} from '@/lib/app-api'
+import {
+  useGenUIActionBridge,
+  useGenUIStore,
+} from '@/features/genui/genui-actions'
 import { providerModelKey } from '@/lib/model-utils'
 import type { MCPApproval } from '@/lib/mcp-api'
 
@@ -102,6 +110,11 @@ export function ChatScreen({
   const chatSettingsQuery = useChatSettingsPreferencesQuery()
   const models = modelsQuery.data?.models ?? []
   const defaultModelId = modelsQuery.data?.preferences.defaultModelId
+  const capabilitiesQuery = useCapabilitiesQuery()
+  const genuiEnabled = capabilitiesQuery.data?.genui?.enabled ?? true
+  useEffect(() => {
+    useGenUIStore.getState().setEnabled(genuiEnabled)
+  }, [genuiEnabled])
   const { isMobile } = useAppMobile(queryClient)
   const {
     sessionsReady,
@@ -315,6 +328,14 @@ export function ChatScreen({
     activeRunIds,
     throwawayMode,
   })
+
+  // Generated UI can ask follow-up questions through its own buttons.
+  useEffect(() => {
+    useGenUIActionBridge.getState().setSendFollowUp((text) => {
+      send(text, { reset: () => {}, setValue: () => {} })
+    })
+    return () => useGenUIActionBridge.getState().setSendFollowUp(null)
+  }, [send])
 
   useEffect(() => {
     setStreamError(null)

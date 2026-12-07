@@ -12,6 +12,7 @@
     "backend:vet": "go vet ./...",
     "backend:test": "go test ./...",
     "backend:check": "pnpm backend:format:check && pnpm backend:vet && pnpm backend:test",
+    "genui:prompt": "node scripts/gen-genui-catalog.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
@@ -31,6 +32,8 @@
     "@base-ui/react": "^1.1.0",
     "@hugeicons/core-free-icons": "^3.1.1",
     "@hugeicons/react": "^1.1.4",
+    "@json-render/core": "^0.23.2",
+    "@json-render/react": "^0.23.2",
     "@shikijs/langs": "^3.21.0",
     "@shikijs/themes": "^3.21.0",
     "@streamdown/math": "^1.0.2",
@@ -50,6 +53,7 @@
     "motion": "^12.29.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "recharts": "^2.15.4",
     "remark-math": "^6.0.0",
     "shiki": "^3.21.0",
     "streamdown": "^2.2.0",
@@ -59,6 +63,7 @@
     "use-stick-to-bottom": "^1.1.2",
     "vite-tsconfig-paths": "^6.0.2",
     "ws": "^8.19.0",
+    "zod": "^4",
     "zustand": "^5.0.11"
   },
   "devDependencies": {

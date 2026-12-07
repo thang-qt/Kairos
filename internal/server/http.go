@@ -20,6 +20,11 @@ type CapabilitySet struct {
 	Auth      AuthCapabilities     `json:"auth"`
 	Providers ProviderCapabilities `json:"providers"`
 	Models    ModelCapabilities    `json:"models"`
+	GenUI     GenUICapabilities    `json:"genui"`
+}
+
+type GenUICapabilities struct {
+	Enabled bool `json:"enabled"`
 }
 
 type AuthCapabilities struct {

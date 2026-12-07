@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as NewRouteImport } from './routes/new'
+import { Route as GenuiDemoRouteImport } from './routes/genui-demo'
 import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as IndexRouteImport } from './routes/index'
@@ -30,6 +31,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const NewRoute = NewRouteImport.update({
   id: '/new',
   path: '/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GenuiDemoRoute = GenuiDemoRouteImport.update({
+  id: '/genui-demo',
+  path: '/genui-demo',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConnectRoute = ConnectRouteImport.update({
@@ -57,6 +63,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/connect': typeof ConnectRoute
+  '/genui-demo': typeof GenuiDemoRoute
   '/new': typeof NewRoute
   '/settings': typeof SettingsRoute
   '/signup': typeof SignupRoute
@@ -66,6 +73,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/connect': typeof ConnectRoute
+  '/genui-demo': typeof GenuiDemoRoute
   '/new': typeof NewRoute
   '/settings': typeof SettingsRoute
   '/signup': typeof SignupRoute
@@ -76,6 +84,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/connect': typeof ConnectRoute
+  '/genui-demo': typeof GenuiDemoRoute
   '/new': typeof NewRoute
   '/settings': typeof SettingsRoute
   '/signup': typeof SignupRoute
@@ -87,6 +96,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/connect'
+    | '/genui-demo'
     | '/new'
     | '/settings'
     | '/signup'
@@ -96,6 +106,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/connect'
+    | '/genui-demo'
     | '/new'
     | '/settings'
     | '/signup'
@@ -105,6 +116,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/connect'
+    | '/genui-demo'
     | '/new'
     | '/settings'
     | '/signup'
@@ -115,6 +127,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthRoute: typeof AuthRoute
   ConnectRoute: typeof ConnectRoute
+  GenuiDemoRoute: typeof GenuiDemoRoute
   NewRoute: typeof NewRoute
   SettingsRoute: typeof SettingsRoute
   SignupRoute: typeof SignupRoute
@@ -142,6 +155,13 @@ declare module '@tanstack/react-router' {
       path: '/new'
       fullPath: '/new'
       preLoaderRoute: typeof NewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/genui-demo': {
+      id: '/genui-demo'
+      path: '/genui-demo'
+      fullPath: '/genui-demo'
+      preLoaderRoute: typeof GenuiDemoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/connect': {
@@ -179,6 +199,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthRoute: AuthRoute,
   ConnectRoute: ConnectRoute,
+  GenuiDemoRoute: GenuiDemoRoute,
   NewRoute: NewRoute,
   SettingsRoute: SettingsRoute,
   SignupRoute: SignupRoute,

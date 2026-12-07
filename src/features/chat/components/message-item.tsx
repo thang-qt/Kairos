@@ -18,6 +18,7 @@ import { TypingIndicator } from '@/components/prompt-kit/typing-indicator'
 import type { ConversationTurn } from '../types'
 import { Message, MessageContent } from '@/components/prompt-kit/message'
 import { Tool } from '@/components/prompt-kit/tool'
+import { AssistantAnswer } from '@/features/genui/assistant-answer'
 import { useChatSettingsStore } from '@/app/preferences/app-preferences'
 import { cn } from '@/lib/utils'
 import { MessageAttachmentImage } from './message-attachment-image'
@@ -286,25 +287,14 @@ function MessageItemComponent({
         ) : null}
       </AnimatePresence>
 
-      {activity
-        ? assistantParts.map(function renderAnswerPart(part, index) {
-            if (part.type !== 'text' || !activity.answerIndexes.has(index)) {
-              return null
-            }
-            return (
-              <Message key={`text-${index}`}>
-                <MessageContent
-                  markdown
-                  blockRemoteImages={Boolean(message.details?.importSource)}
-                  streaming={assistantIsStreaming}
-                  className="text-primary-900 bg-transparent w-full"
-                >
-                  {String(part.text ?? '')}
-                </MessageContent>
-              </Message>
-            )
-          })
-        : null}
+      {activity ? (
+        <AssistantAnswer
+          parts={assistantParts}
+          answerIndexes={activity.answerIndexes}
+          streaming={assistantIsStreaming}
+          blockRemoteImages={Boolean(message.details?.importSource)}
+        />
+      ) : null}
 
       {isAssistant &&
       ['aborted', 'error', 'interrupted'].includes(message.status ?? '') ? (

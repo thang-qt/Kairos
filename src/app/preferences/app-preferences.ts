@@ -65,6 +65,9 @@ export type ChatSettings = {
   themePalette: ThemePalette
   wideMode: boolean
   offlineCacheEnabled: boolean
+  // Render ```spec generative-UI blocks in assistant answers. Combined with
+  // the server-side capability flag (GENUI_ENABLED) in the chat screen.
+  genuiEnabled: boolean
 }
 
 type ChatSettingsState = {
@@ -93,6 +96,7 @@ const DEFAULT_CHAT_SETTINGS: ChatSettings = {
   themePalette: 'default',
   wideMode: true,
   offlineCacheEnabled: true,
+  genuiEnabled: true,
 }
 
 function isThemeMode(value: unknown): value is ThemeMode {
@@ -191,6 +195,10 @@ function normalizeChatSettings(value: unknown): ChatSettings {
       record?.offlineCacheEnabled,
       DEFAULT_CHAT_SETTINGS.offlineCacheEnabled,
     ),
+    genuiEnabled: booleanOrDefault(
+      record?.genuiEnabled,
+      DEFAULT_CHAT_SETTINGS.genuiEnabled,
+    ),
   }
 }
 
@@ -261,7 +269,7 @@ export const useChatSettingsStore = create<ChatSettingsState>()(
     }),
     {
       name: 'chat-settings',
-      version: 5,
+      version: 6,
       migrate: (persistedState) => {
         const state = objectRecord(persistedState)
         return {

@@ -98,6 +98,7 @@ type AgentRuntime struct {
 	afterClaim    func(executionRecord)
 	runMu         sync.Mutex
 	runControls   map[string]executionControl
+	genUI         bool
 }
 
 func NewAgentRuntime(
@@ -116,6 +117,13 @@ func NewAgentRuntime(
 	}
 	service.toolRuntime = service.defaultToolRuntime
 	return service
+}
+
+// SetGenUIEnabled controls whether generated-UI (GenUI) instructions are
+// appended to the effective system prompt. The frontend mirrors the same flag
+// through the capabilities endpoint and only renders ```spec blocks when on.
+func (service *AgentRuntime) SetGenUIEnabled(enabled bool) {
+	service.genUI = enabled
 }
 
 func (service *AgentRuntime) defaultToolRuntime(

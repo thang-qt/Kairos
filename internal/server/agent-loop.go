@@ -68,6 +68,9 @@ func (service *AgentRuntime) executeGeneration(
 		input.Request.ClientTime,
 		input.Request.ClientTimeZone,
 	)
+	if service.genUI {
+		effectiveSystemPrompt = appendGenUIPrompt(effectiveSystemPrompt)
+	}
 	resolvedHistory, err := service.conversations.assets.resolveHistory(ctx, input.UserID, input.History)
 	if err != nil {
 		return err

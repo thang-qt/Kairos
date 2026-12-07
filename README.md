@@ -51,6 +51,7 @@ assistant overlay. See [Android installation and usage](android/README.md).
 
 ## Guides
 
+- [Generative UI (interactive AI-composed interfaces)](docs/generative-ui.md)
 - [Import ChatGPT conversations](docs/conversation-import.md)
 - [Export conversations](docs/conversation-export.md)
 - [Connect remote MCP tools](docs/remote-mcp.md)

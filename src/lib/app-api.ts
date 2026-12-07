@@ -19,6 +19,9 @@ export type AppCapabilities = {
     canSelectModel: boolean
     defaultModelLocked: boolean
   }
+  genui: {
+    enabled: boolean
+  }
 }
 
 export type AppUser = {
