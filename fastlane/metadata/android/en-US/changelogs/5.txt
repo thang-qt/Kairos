@@ -1,0 +1,1 @@
+Providers in Settings now stay sorted by name, so toggling a provider no longer reorders the list.
