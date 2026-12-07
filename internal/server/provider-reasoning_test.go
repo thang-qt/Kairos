@@ -91,3 +91,71 @@ func TestProviderResponsesToggleKeepsProviderIdentityAndSecret(t *testing.T) {
 		t.Fatal("failed to switch back to Chat Completions")
 	}
 }
+
+func TestReasoningEffortNormalizesForMistralEndpoints(t *testing.T) {
+	for _, scenario := range []struct {
+		effort   string
+		expected string
+	}{
+		{effort: "none", expected: "low"},
+		{effort: "minimal", expected: "low"},
+		{effort: "low", expected: "low"},
+		{effort: "medium", expected: "medium"},
+		{effort: "high", expected: "high"},
+		{effort: "xhigh", expected: "high"},
+		{effort: "max", expected: "high"},
+	} {
+		t.Run(scenario.effort, func(t *testing.T) {
+			provider := resolvedProvider{Record: ProviderRecord{Kind: openAIProviderKind}, BaseURL: "https://api.mistral.ai/v1"}
+			request := withProviderReasoningEffort(provider, ChatGenerationRequest{Model: "mistral-large-4-0", Advanced: &ChatAdvancedOptions{Reasoning: &ChatReasoningOptions{Effort: scenario.effort}}})
+			if request.Advanced.Reasoning.Effort != scenario.expected {
+				t.Fatalf("effort = %q, want %q", request.Advanced.Reasoning.Effort, scenario.expected)
+			}
+			// Chat Completions carries the normalized effort on the wire.
+			if effort := string(buildOpenAIChatRequest(request).ReasoningEffort); effort != scenario.expected {
+				t.Fatalf("reasoning_effort = %q, want %q", effort, scenario.expected)
+			}
+		})
+	}
+}
+
+func TestReasoningEffortKeepsOpenAICompatibleEndpoints(t *testing.T) {
+	for _, baseURL := range []string{"https://api.openai.com/v1", "https://api.deepseek.com/v1", "https://openrouter.ai/api/v1", "https://mistral.ai.example.com/v1"} {
+		t.Run(baseURL, func(t *testing.T) {
+			provider := resolvedProvider{Record: ProviderRecord{Kind: openAIProviderKind}, BaseURL: baseURL}
+			request := withProviderReasoningEffort(provider, ChatGenerationRequest{Model: "test-model", Advanced: &ChatAdvancedOptions{Reasoning: &ChatReasoningOptions{Effort: "max"}}})
+			if request.Advanced.Reasoning.Effort != "max" {
+				t.Fatalf("effort = %q, want untouched max", request.Advanced.Reasoning.Effort)
+			}
+			if effort := string(buildOpenAIChatRequest(request).ReasoningEffort); effort != "max" {
+				t.Fatalf("reasoning_effort = %q, want untouched max", effort)
+			}
+		})
+	}
+	if request := withProviderReasoningEffort(resolvedProvider{Record: ProviderRecord{Kind: openAIProviderKind}}, ChatGenerationRequest{Model: "test-model"}); request.Advanced != nil {
+		t.Fatalf("advanced = %#v, want none", request.Advanced)
+	}
+}
+
+func TestMistralProviderEndpointDetection(t *testing.T) {
+	for _, scenario := range []struct {
+		baseURL string
+		mistral bool
+	}{
+		{baseURL: "https://api.mistral.ai/v1", mistral: true},
+		{baseURL: "https://api.mistral.ai/v1/", mistral: true},
+		{baseURL: "https://API.MISTRAL.AI/v1", mistral: true},
+		{baseURL: "https://mistral.ai", mistral: true},
+		{baseURL: "https://api.openai.com/v1"},
+		{baseURL: "https://api.deepseek.com/v1"},
+		{baseURL: "https://mistral.ai.example.com/v1"},
+		{baseURL: "https://notmistral.ai/v1"},
+		{baseURL: ""},
+	} {
+		t.Run(scenario.baseURL, func(t *testing.T) {
+			if detected := isMistralProviderEndpoint(scenario.baseURL); detected != scenario.mistral {
+				t.Fatalf("isMistralProviderEndpoint(%q) = %v", scenario.baseURL, detected)
+			}
+		})
+	}
+}
