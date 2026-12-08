@@ -14,6 +14,7 @@ let paintedFrame = 0
 const timing = {
   firstRenderedComponentMs: null as number | null,
   firstMeaningfulVisualizationMs: null as number | null,
+  firstMeaningfulPrefixChars: null as number | null,
   firstUsableInteractionMs: null as number | null,
 }
 
@@ -123,7 +124,10 @@ function measurePaint() {
     if (timing.firstRenderedComponentMs === null && hasRenderedComponent(block))
       timing.firstRenderedComponentMs = now
     if (!hasMeaningfulVisualization(block)) continue
-    timing.firstMeaningfulVisualizationMs ??= now
+    if (timing.firstMeaningfulVisualizationMs === null) {
+      timing.firstMeaningfulVisualizationMs = now
+      timing.firstMeaningfulPrefixChars = text.length
+    }
     if (hasEnabledControl(block)) timing.firstUsableInteractionMs ??= now
   }
 }

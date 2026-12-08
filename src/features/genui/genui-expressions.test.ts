@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   evaluateExpression,
+  expressionDependencies,
   tryEvaluateExpression,
   EXPRESSION_LIMITS,
 } from './genui-expressions'
@@ -645,5 +646,29 @@ describe('determinism', function () {
     const first = evaluateExpression('[1, 2, 3]') as Array<ExpressionValue>
     first.push(4)
     expect(evaluateExpression('[1, 2, 3]')).toEqual([1, 2, 3])
+  })
+})
+
+describe('compact authoring dependencies', function () {
+  it('discovers only free identifiers and does not normalize string literals', function () {
+    const source =
+      'map(rows, item.price * scale + index === 1 ? "===" : outside)'
+    expect(expressionDependencies(source)).toEqual({
+      ok: true,
+      names: ['outside', 'rows', 'scale'],
+      source: 'map(rows, item.price * scale + index == 1 ? "===" : outside)',
+    })
+    expect(expressionDependencies('item !== row[index]')).toEqual({
+      ok: true,
+      names: ['index', 'item', 'row'],
+      source: 'item != row[index]',
+    })
+    expect(expressionDependencies('rows.constructor')).toMatchObject({
+      ok: false,
+    })
+    expect(tryEvaluateExpression('1 === 1')).toMatchObject({
+      ok: false,
+      diagnostic: { code: 'unsupported_operation' },
+    })
   })
 })

@@ -11,7 +11,10 @@ function LazyMarkdown({ children, className, ...props }: MarkdownProps) {
   return (
     <Suspense
       fallback={
-        <div className={cn('whitespace-pre-wrap text-pretty', className)}>
+        <div
+          data-markdown-loading
+          className={cn('whitespace-pre-wrap text-pretty', className)}
+        >
           {children}
         </div>
       }

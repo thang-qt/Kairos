@@ -111,8 +111,8 @@ func LoadConfig() (Config, error) {
 		GenUIPromptMode:               getEnv("GENUI_PROMPT_MODE", genUIPromptFull),
 	}
 
-	if config.GenUIPromptMode != genUIPromptFull && config.GenUIPromptMode != genUIPromptSkills {
-		return Config{}, errors.New("GENUI_PROMPT_MODE must be full or skills")
+	if config.GenUIPromptMode != genUIPromptFull && config.GenUIPromptMode != genUIPromptSkills && config.GenUIPromptMode != genUIPromptCompact {
+		return Config{}, errors.New("GENUI_PROMPT_MODE must be full, skills, or compact")
 	}
 	if config.CookieName == "" {
 		return Config{}, errors.New("SESSION_COOKIE_NAME must not be empty")

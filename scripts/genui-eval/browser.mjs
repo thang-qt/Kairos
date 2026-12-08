@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -56,6 +56,19 @@ function providerChunks(candidate) {
     previousMs = at
   }
   return previous === candidate.text.length ? chunks : []
+}
+
+function capturedPrefixTime(candidate, chars) {
+  if (
+    !Number.isSafeInteger(chars) ||
+    chars < 1 ||
+    chars > candidate.text.length
+  )
+    return null
+  // Validate that the complete trace uses the same UTF-16 offsets. Paint can
+  // lag behind incoming text, so this is a prefix availability estimate only.
+  if (!providerChunks(candidate).length) return null
+  return candidate.deltaTimeline.find(([end]) => end >= chars)?.[1] ?? null
 }
 
 function split(text, profile) {
@@ -159,8 +172,16 @@ async function replay(page, chunks, finish = true, waitUntilMs) {
 }
 
 async function snapshot(page) {
+  await page.evaluate(() => window.genuiEval.ensureMarkup())
+  // Loading the module isn't the same as React committing the Suspense
+  // subtree. In particular an overflowed block can finish without waiting
+  // for a renderer, so wait for the actual settled prose on both paths.
+  await page.waitForFunction(
+    () => !document.querySelector('[data-markdown-loading]'),
+    undefined,
+    { timeout: 10_000 },
+  )
   return page.evaluate(async () => {
-    await window.genuiEval.ensureMarkup()
     await document.fonts.ready
     await new Promise((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(resolve)),
@@ -334,11 +355,13 @@ async function timingSmoke(browser, url, profile) {
     )
     const heading = await append('')
     assert.equal(heading.firstMeaningfulVisualizationMs, null)
+    assert.equal(heading.firstMeaningfulPrefixChars, null)
     assert.equal(heading.firstUsableInteractionMs, null)
     const data = await append(timingStages.data)
     assert.ok(
       data.firstMeaningfulVisualizationMs > heading.firstRenderedComponentMs,
     )
+    assert.ok(data.firstMeaningfulPrefixChars > 0)
     assert.equal(data.firstUsableInteractionMs, null)
     const enabled = await append(timingStages.enabled)
     assert.ok(
@@ -346,7 +369,8 @@ async function timingSmoke(browser, url, profile) {
     )
     await page.evaluate(() => window.genuiEval.finish())
     assert.deepEqual(errors, [])
-    return page.evaluate(() => window.genuiEval.stats())
+    const stats = await page.evaluate(() => window.genuiEval.stats())
+    return stats
   } finally {
     await context.close()
   }
@@ -436,6 +460,10 @@ async function assessRecording(browser, url, profile, candidate, blindId) {
   )
   return {
     ...results.random,
+    firstMeaningfulProviderPrefixMs: capturedPrefixTime(
+      candidate,
+      results.random.stats.firstMeaningfulPrefixChars,
+    ),
     sameAsOneShot: differences.length === 0,
     ...(differences.length ? { differences } : {}),
     fixtureNumericAudit: fixtureNumericAudit(candidate, text),
@@ -494,7 +522,15 @@ async function main() {
     const key = {}
     const results = []
     for (const { id, candidate } of randomized) {
-      const report = { id, promptId: candidate.id, viewports: {} }
+      const inputSha256 = createHash('sha256')
+        .update(
+          JSON.stringify([
+            candidate.systemPromptSha256 ?? null,
+            candidate.text,
+          ]),
+        )
+        .digest('hex')
+      const report = { id, promptId: candidate.id, inputSha256, viewports: {} }
       for (const profile of profiles)
         report.viewports[profile.name] = await assessRecording(
           browser,

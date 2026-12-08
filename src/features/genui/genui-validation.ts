@@ -11,9 +11,10 @@ import {
 } from '@json-render/core'
 import { z } from 'zod'
 import { genuiCatalog } from './catalog.ts'
+import { compactDerivedGraph } from './genui-derived.ts'
 import type { ExpressionDiagnosticCode } from './genui-expressions.ts'
 import {
-  genuiComputedFunctions,
+  genuiFunctionsForGraph,
   isGenUIExpressionFailure,
 } from './genui-functions.ts'
 
@@ -151,7 +152,11 @@ export function validateCompletedGenUISpec(
   }
 
   const functions = Object.create(null) as Record<string, ComputedFunction>
-  for (const [name, fn] of Object.entries(genuiComputedFunctions)) {
+  const registered = genuiFunctionsForGraph(
+    compactDerivedGraph(spec),
+    () => state,
+  )
+  for (const [name, fn] of Object.entries(registered)) {
     functions[name] = function evaluateComputed(args) {
       if (exhausted || ++computedCalls > MAX_COMPUTED_CALLS) {
         exhausted = true

@@ -1,10 +1,17 @@
-import type { ComputedFunction } from '@json-render/core'
+import type { ComputedFunction, StateModel } from '@json-render/core'
 import {
   tryEvaluateExpression,
   type ExpressionValue,
   type ExpressionDiagnostic,
   type ExpressionEvaluationResult,
 } from './genui-expressions.ts'
+
+import {
+  COMPACT_DERIVED_FUNCTION,
+  MAX_DERIVED_DEPTH,
+  MAX_DERIVED_NODES,
+  type DerivedGraph,
+} from './genui-derived.ts'
 
 /**
  * Allowlisted `$computed` functions available to generated specs.
@@ -155,4 +162,71 @@ export const genuiComputedFunctions: Record<string, ComputedFunction> = {
     const factor = 10 ** decimals
     return Math.round(value * factor) / factor
   },
+}
+
+// Only compact compiler output receives this private computed function. Cache
+// against the immutable store snapshot, not a global name or mutable state.
+export function genuiFunctionsForGraph(
+  graph: DerivedGraph | undefined,
+  getState: () => StateModel,
+): Record<string, ComputedFunction> {
+  if (!graph) return genuiComputedFunctions
+  const snapshots = new WeakMap<StateModel, Map<string, unknown>>()
+
+  function failed(code: ExpressionDiagnostic['code'], message: string) {
+    return new GenUIExpressionFailure({ code, message })
+  }
+
+  function lookup(
+    name: string,
+    state: StateModel,
+    cache: Map<string, unknown>,
+    active: Set<string>,
+  ): unknown {
+    if (cache.has(name)) return cache.get(name)
+    if (active.has(name))
+      return failed('invalid_argument', 'A compact derived value is cyclic.')
+    if (active.size >= MAX_DERIVED_DEPTH || cache.size >= MAX_DERIVED_NODES)
+      return failed(
+        'budget_exceeded',
+        'The compact derived evaluation budget was exceeded.',
+      )
+    if (!Object.hasOwn(graph!, name))
+      return failed('missing_state', 'A compact derived value is unavailable.')
+    const entry = graph![name]!
+    const args: Record<string, unknown> = Object.create(null)
+    args.source = entry.source
+    for (const input of entry.inputs) {
+      if (!Object.hasOwn(state, input)) {
+        const result = failed(
+          'missing_state',
+          `Derived value needs state: ${input}.`,
+        )
+        cache.set(name, result)
+        return result
+      }
+      args[input] = state[input]
+    }
+    active.add(name)
+    for (const dependency of entry.dependencies)
+      args[dependency] = lookup(dependency, state, cache, active)
+    active.delete(name)
+    const result = genuiComputedFunctions.expr!(args)
+    cache.set(name, result)
+    return result
+  }
+
+  function derived(args: Record<string, unknown>): unknown {
+    if (typeof args.name !== 'string')
+      return failed('invalid_argument', 'A derived name is required.')
+    const state = getState()
+    let cache = snapshots.get(state)
+    if (!cache) {
+      cache = new Map()
+      snapshots.set(state, cache)
+    }
+    return lookup(args.name, state, cache, new Set())
+  }
+
+  return { ...genuiComputedFunctions, [COMPACT_DERIVED_FUNCTION]: derived }
 }

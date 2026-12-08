@@ -71,13 +71,16 @@ func (service *AgentRuntime) executeGeneration(
 	genUIEnabled := service.genUI && preferences.GenUIEnabled
 	skillsEnabled := false
 	if genUIEnabled {
-		if service.genUIPromptMode == genUIPromptSkills {
+		switch service.genUIPromptMode {
+		case genUIPromptSkills:
 			effectiveSystemPrompt, skillsEnabled = appendGenUISkillsPrompt(effectiveSystemPrompt)
-		} else {
+		case genUIPromptCompact:
+			effectiveSystemPrompt = appendGenUISection(effectiveSystemPrompt, genUICompactPrompt)
+		default:
 			effectiveSystemPrompt = appendGenUIPrompt(effectiveSystemPrompt)
 		}
 	} else {
-		effectiveSystemPrompt += "\n\nInteractive responses are disabled. Answer in prose or ordinary Markdown. Do not emit spec fences or GenUI patches, even if earlier messages used them."
+		effectiveSystemPrompt += "\n\nInteractive responses are disabled. Answer in prose or ordinary Markdown. Do not emit spec or genui fences, even if earlier messages used them."
 	}
 	resolvedHistory, err := service.conversations.assets.resolveHistory(ctx, input.UserID, input.History)
 	if err != nil {

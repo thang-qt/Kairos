@@ -8,6 +8,8 @@ import {
   type SpecStreamLine,
   type UIElement,
 } from '@json-render/core'
+import { createCompactGenUICompiler } from './compact-genui.ts'
+import { compactDerivedGraph, type CompactSpec } from './genui-derived.ts'
 import {
   validateCompletedGenUISpec,
   type GenUIDiagnostic,
@@ -17,11 +19,9 @@ import {
 /**
  * Splits assistant answer text into prose segments and a cumulative GenUI spec.
  *
- * The model interleaves prose with ```spec fenced blocks of JSONL RFC 6902
- * patch lines (json-render's inline mode). We replay the patches through the
- * same parser the reference implementation uses, so a spec renders
- * progressively while the text is still streaming, and a reloaded conversation
- * rebuilds the exact same spec from the persisted text.
+ * Both legacy JSON Patch (```spec) and compact declarative (```genui) fences
+ * publish the same renderer-facing representation. Only the active fence
+ * consumes new input; closed or reloaded blocks reconstruct deterministically.
  */
 
 export type AssistantSegment =
@@ -259,7 +259,10 @@ export function sanitizeGenUIWatchers(spec: Spec): Spec {
   return { ...spec, elements }
 }
 
+type CompactCompiler = ReturnType<typeof createCompactGenUICompiler>
+
 type BlockState = {
+  compact: CompactCompiler | null
   id: string
   spec: Spec
   patchCount: number
@@ -288,12 +291,25 @@ type PartState = {
   textCount: number
 }
 
+type CompactMarker = {
+  chunks: Array<string>
+  backticks: number
+  trailingSpace: boolean
+  length: number
+}
+
+function createCompactMarker(): CompactMarker {
+  return { chunks: [], backticks: 0, trailingSpace: false, length: 0 }
+}
+
 type SplitterState = {
   parts: Array<PartState | undefined>
   /** Fence state is shared across parts: a fence may span content entries. */
-  inFence: boolean
+  fence: 'spec' | 'genui' | null
+  /** At compact line start, retain only a still-possible closing marker. */
+  compactMarker: CompactMarker | null
   markdownFence: string | null
-  nextRevision: () => number
+  nextRevision: (increment?: number) => number
   current: BlockState | null
   loose: BlockState | null
   blockCount: number
@@ -325,8 +341,18 @@ function noteProtocolIssue(
   block.protocolDiagnostics.push({ code, message, line: block.bodyLine })
 }
 
-function finishBlock(block: BlockState, unterminated = false): void {
+function finishBlock(
+  state: SplitterState,
+  block: BlockState,
+  unterminated = false,
+): void {
   if (block.closed) return
+  if (block.compact && !block.overflow) {
+    const previousRevision = block.compact.revision
+    block.compact.finish()
+    syncCompact(state, block, block.compact, previousRevision)
+    block.protocolDiagnostics.push(...block.compact.diagnostics.slice(0, 12))
+  }
   if (unterminated && block.attemptedSpec && !block.overflow) {
     noteProtocolIssue(
       block,
@@ -345,7 +371,20 @@ function publishBlock(block: BlockState): SpecBlock {
     if (!isEmptySpec(block.spec)) {
       // The library's patch applier mutates nested objects. Never expose its
       // working tree to a mounted renderer or to state reconciliation.
-      spec = sanitizeGenUIWatchers(structuredClone(block.spec))
+      // Graph metadata is frozen by the compact compiler; retain it across
+      // progressive snapshots without recloning the definitions as tags arrive.
+      const graph = compactDerivedGraph(block.spec)
+      if (graph) {
+        const snapshot = { ...block.spec } as CompactSpec
+        delete snapshot.compactDerived
+        const published = sanitizeGenUIWatchers(
+          structuredClone(snapshot),
+        ) as CompactSpec
+        published.compactDerived = graph
+        spec = published
+      } else {
+        spec = sanitizeGenUIWatchers(structuredClone(block.spec))
+      }
     }
   }
   block.published = {
@@ -365,15 +404,20 @@ function publishBlock(block: BlockState): SpecBlock {
   return block.published
 }
 
-function createBlock(id: string): BlockState {
+function createBlock(
+  id: string,
+  format: 'spec' | 'genui' = 'spec',
+): BlockState {
+  const compact = format === 'genui' ? createCompactGenUICompiler() : null
   return {
+    compact,
     id,
     spec: { root: '', elements: {} },
     patchCount: 0,
     revision: 0,
     overflow: false,
     closed: false,
-    attemptedSpec: false,
+    attemptedSpec: compact !== null,
     bodyLine: 0,
     protocolDiagnostics: [],
     raw: '',
@@ -512,13 +556,19 @@ function pushText(state: SplitterState, part: PartState, line: string): void {
   })
 }
 
-function openBlock(state: SplitterState, part: PartState): void {
+function openBlock(
+  state: SplitterState,
+  part: PartState,
+  format: 'spec' | 'genui',
+): void {
+  state.fence = format
+  state.compactMarker = format === 'genui' ? createCompactMarker() : null
   state.blockCount += 1
   if (state.blockCount > MAX_BLOCKS) {
     state.current = null
     return
   }
-  const block = createBlock(`block-${state.blockCount}`)
+  const block = createBlock(`block-${state.blockCount}`, format)
   state.current = block
   part.pieces.push({ kind: 'spec', block })
 }
@@ -532,11 +582,92 @@ function ensureLooseBlock(state: SplitterState, part: PartState): BlockState {
   return block
 }
 
+function syncCompact(
+  state: SplitterState,
+  block: BlockState,
+  compiler: CompactCompiler,
+  previousRevision: number,
+): void {
+  const changes = compiler.revision - previousRevision
+  if (changes > 0) {
+    block.spec = compiler.spec
+    block.revision = state.nextRevision(changes)
+    block.published = null
+  }
+  if (
+    compiler.overflow ||
+    (changes > 0 &&
+      (Object.keys(block.spec.elements).length > MAX_ELEMENTS ||
+        !fitsWireBudget(block.spec) ||
+        !isWithinGenUITreeBudget(block.spec, block.spec.state, true)))
+  ) {
+    block.overflow = true
+    block.published = null
+  }
+}
+
+function pushCompact(state: SplitterState, delta: string): void {
+  const block = state.current
+  const compiler = block?.compact
+  if (!block || !compiler || block.overflow || delta.length === 0) return
+  const previousRevision = compiler.revision
+  compiler.push(delta)
+  syncCompact(state, block, compiler, previousRevision)
+}
+
+function scanCompactMarker(marker: CompactMarker, delta: string): boolean {
+  if (marker.length + delta.length > MAX_PATCH_BYTES) return false
+  for (const char of delta) {
+    if (char === '`' && marker.backticks < 3 && !marker.trailingSpace) {
+      marker.backticks += 1
+    } else if (!char.trim()) {
+      if (marker.backticks > 0) marker.trailingSpace = true
+    } else {
+      return false
+    }
+  }
+  marker.length += delta.length
+  if (delta.length > 0) marker.chunks.push(delta)
+  return true
+}
+
+function processCompact(
+  state: SplitterState,
+  delta: string,
+  terminator: '' | '\n' | 'eof',
+): void {
+  const marker = state.compactMarker
+  if (marker !== null) {
+    const stillPossible = scanCompactMarker(marker, delta)
+    if (stillPossible && !terminator) return
+    if (stillPossible && marker.backticks === 3) {
+      if (state.current) finishBlock(state, state.current)
+      state.current = null
+      state.fence = null
+      state.compactMarker = null
+      return
+    }
+    // The line is body content. Release the withheld prefix exactly once.
+    delta = marker.chunks.join('') + (stillPossible ? '' : delta)
+    state.compactMarker = null
+  }
+  pushCompact(state, delta + (terminator === '\n' ? '\n' : ''))
+  if (terminator === '\n') {
+    state.compactMarker = createCompactMarker()
+    if (state.current) state.current.bodyLine += 1
+  }
+}
+
 function processLine(
   state: SplitterState,
   part: PartState,
   line: string,
+  terminator: '' | '\n' | 'eof',
 ): void {
+  if (state.fence === 'genui') {
+    processCompact(state, line, terminator)
+    return
+  }
   const trimmed = line.trim()
   if (state.markdownFence) {
     const marker = /^(?:`{3,}|~{3,})$/.exec(trimmed)?.[0]
@@ -544,18 +675,17 @@ function processLine(
     pushText(state, part, line)
     return
   }
-  if (!state.inFence && trimmed === '```spec') {
-    state.inFence = true
-    openBlock(state, part)
+  if (!state.fence && (trimmed === '```spec' || trimmed === '```genui')) {
+    openBlock(state, part, trimmed === '```spec' ? 'spec' : 'genui')
     return
   }
-  if (state.inFence && trimmed === '```') {
-    state.inFence = false
-    if (state.current) finishBlock(state.current)
+  if (state.fence && trimmed === '```') {
+    state.fence = null
+    if (state.current) finishBlock(state, state.current)
     state.current = null
     return
   }
-  if (state.inFence) {
+  if (state.fence) {
     const block = state.current
     if (!block || block.overflow) return
     block.bodyLine += 1
@@ -601,7 +731,10 @@ function processLine(
 
 function isPendingSpecMarker(line: string): boolean {
   const trimmed = line.trim()
-  return trimmed.length > 0 && '```spec'.startsWith(trimmed)
+  return (
+    trimmed.length > 0 &&
+    ('```spec'.startsWith(trimmed) || '```genui'.startsWith(trimmed))
+  )
 }
 
 function assemble(state: SplitterState): SplitAssistantTextResult {
@@ -613,10 +746,10 @@ function assemble(state: SplitterState): SplitAssistantTextResult {
     if (!part) continue
     const tail = index === state.parts.length - 1 ? part.buffer : ''
     const pendingMarker =
-      !state.inFence && !state.markdownFence && isPendingSpecMarker(tail)
+      !state.fence && !state.markdownFence && isPendingSpecMarker(tail)
     hasSpec ||= pendingMarker
     const visibleTail =
-      !state.inFence &&
+      !state.fence &&
       !pendingMarker &&
       (state.markdownFence || !/^\s*\{\s*(?:"op"|"path")/.test(tail)) &&
       !state.textOverflow
@@ -675,10 +808,13 @@ function assemble(state: SplitterState): SplitAssistantTextResult {
   return { segments, hasSpec, overflow }
 }
 
-function createState(nextRevision: () => number): SplitterState {
+function createState(
+  nextRevision: SplitterState['nextRevision'],
+): SplitterState {
   return {
     parts: [],
-    inFence: false,
+    fence: null,
+    compactMarker: null,
     markdownFence: null,
     nextRevision,
     current: null,
@@ -692,15 +828,15 @@ function createState(nextRevision: () => number): SplitterState {
 /**
  * Builds a streaming splitter. Each call only processes text appended since the
  * previous call, so a long answer costs nothing extra per render, and each
- * ```spec fence becomes an independent block with its own tree and state.
+ * protocol fence becomes an independent block with its own tree and state.
  *
- * Keep the last line uncommitted until its newline or EOF. Prose on that
- * line is previewed unless it might be a GenUI marker or patch.
+ * JSON Patch and prose retain their line semantics. Compact body bytes feed
+ * the incremental compiler immediately once they cannot be a closing fence.
  */
 export function createSpecSplitter(): SpecSplitter {
   let revision = 0
-  function nextRevision() {
-    revision += 1
+  function nextRevision(increment = 1) {
+    revision += increment
     return revision
   }
   let state = createState(nextRevision)
@@ -741,13 +877,19 @@ export function createSpecSplitter(): SpecSplitter {
         current.text = text
       }
       const lines = current.buffer.split('\n')
-      if (final || index < parts.length - 1) {
-        if (lines.at(-1) === '') lines.pop()
+      const lastLine = lines.pop() ?? ''
+      for (const line of lines) processLine(state, current, line, '\n')
+      current.buffer = lastLine
+      const lastPart = index === parts.length - 1
+      if (final || !lastPart) {
+        if (lastLine || (final && lastPart && state.fence === 'genui')) {
+          processLine(state, current, lastLine, final && lastPart ? 'eof' : '')
+        }
         current.buffer = ''
-      } else {
-        current.buffer = lines.pop() ?? ''
+      } else if (state.fence === 'genui') {
+        processCompact(state, lastLine, '')
+        current.buffer = ''
       }
-      for (const line of lines) processLine(state, current, line)
       if (current.buffer.length > MAX_TOTAL_TEXT_BYTES) {
         state.textOverflow = true
         if (state.current) {
@@ -756,8 +898,8 @@ export function createSpecSplitter(): SpecSplitter {
         }
       }
     }
-    if (final && state.current) finishBlock(state.current, true)
-    if (final && state.loose) finishBlock(state.loose)
+    if (final && state.current) finishBlock(state, state.current, true)
+    if (final && state.loose) finishBlock(state, state.loose)
     ended = final
     return assemble(state)
   }
@@ -774,5 +916,5 @@ export function splitAssistantText(
 
 /** True when the text contains at least one spec fence opener. Cheap pre-check. */
 export function mayContainSpec(text: string): boolean {
-  return text.includes('```spec')
+  return text.includes('```spec') || text.includes('```genui')
 }

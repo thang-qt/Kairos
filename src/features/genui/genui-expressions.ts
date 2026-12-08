@@ -150,7 +150,10 @@ function isIdentifierPart(char: string): boolean {
 }
 
 /** Split source text into tokens, enforcing the token budget. */
-function tokenize(source: string): Array<Token> {
+function tokenize(
+  source: string,
+  onStrictEquality?: (position: number) => void,
+): Array<Token> {
   const tokens: Array<Token> = []
   let position = 0
 
@@ -316,6 +319,12 @@ function tokenize(source: string): Array<Token> {
 
     const equivalence = source.slice(position, position + 3)
     if (equivalence === '===' || equivalence === '!==') {
+      if (onStrictEquality) {
+        onStrictEquality(start + 2)
+        push({ kind: 'punct', value: equivalence.slice(0, 2), position: start })
+        position += 3
+        continue
+      }
       throw expressionError(
         'unsupported_operation',
         `Operator "${equivalence}" is not supported at position ${start}; use "${equivalence.slice(0, 2)}", which compares without coercion`,
@@ -1920,14 +1929,10 @@ function assertResultLimits(root: ExpressionValue): void {
   }
 }
 
-/**
- * Evaluate an expression. Throws an Error with a descriptive message on any
- * syntax error, budget violation or runtime error.
- */
-export function evaluateExpression(
+function readExpression(
   source: string,
-  variables?: Record<string, ExpressionValue>,
-): ExpressionValue {
+  onStrictEquality?: (position: number) => void,
+): ExpressionNode {
   if (typeof source !== 'string') {
     throw expressionError(
       'invalid_argument',
@@ -1943,8 +1948,106 @@ export function evaluateExpression(
   if (source.trim() === '') {
     throw expressionError('invalid_syntax', 'Expression is empty')
   }
-  const tokens = tokenize(source)
-  const ast = parseTokens(tokens)
+  return parseTokens(tokenize(source, onStrictEquality))
+}
+
+export function expressionDependencies(
+  source: string,
+):
+  | { ok: true; names: Array<string>; source: string }
+  | { ok: false; diagnostic: ExpressionDiagnostic } {
+  try {
+    const removals = new Set<number>()
+    const ast = readExpression(source, function (position) {
+      removals.add(position)
+    })
+    const names = new Set<string>()
+    // Iterative traversal also covers long flat left-associative ASTs.
+    const queue: Array<{ node: ExpressionNode; itemScope: boolean }> = [
+      { node: ast, itemScope: false },
+    ]
+    while (queue.length) {
+      const { node, itemScope } = queue.pop()!
+      function push(child: ExpressionNode, scoped = itemScope): void {
+        queue.push({ node: child, itemScope: scoped })
+      }
+      switch (node.kind) {
+        case 'identifier':
+          if (!itemScope || (node.name !== 'item' && node.name !== 'index'))
+            names.add(node.name)
+          break
+        case 'literal':
+          break
+        case 'array':
+          for (const item of node.items) push(item)
+          break
+        case 'object':
+          for (const entry of node.entries) push(entry.value)
+          break
+        case 'unary':
+          push(node.operand)
+          break
+        case 'binary':
+          push(node.right)
+          push(node.left)
+          break
+        case 'ternary':
+          push(node.alternate)
+          push(node.consequent)
+          push(node.test)
+          break
+        case 'member':
+          push(node.object)
+          break
+        case 'index':
+          push(node.index)
+          push(node.object)
+          break
+        case 'call':
+          for (let index = node.args.length - 1; index >= 0; index -= 1) {
+            push(
+              node.args[index],
+              itemScope ||
+                (index === 1 &&
+                  (node.callee === 'map' || node.callee === 'filter')),
+            )
+          }
+      }
+    }
+    // Normalize only lexed operator characters; quoted text remains intact.
+    const normalized = removals.size
+      ? source
+          .split('')
+          .filter(function (_, index) {
+            return !removals.has(index)
+          })
+          .join('')
+      : source
+    return { ok: true, names: [...names].sort(), source: normalized }
+  } catch (error) {
+    return { ok: false, diagnostic: getExpressionDiagnostic(error) }
+  }
+}
+
+function getExpressionDiagnostic(error: unknown): ExpressionDiagnostic {
+  return {
+    code:
+      error instanceof ExpressionDiagnosticError
+        ? error.code
+        : 'invalid_argument',
+    message: error instanceof Error ? error.message : String(error),
+  }
+}
+
+/**
+ * Evaluate an expression. Throws an Error with a descriptive message on any
+ * syntax error, budget violation or runtime error.
+ */
+export function evaluateExpression(
+  source: string,
+  variables?: Record<string, ExpressionValue>,
+): ExpressionValue {
+  const ast = readExpression(source)
   const state: EvaluationState = {
     steps: 0,
     variables: variables ?? {},
@@ -1967,17 +2070,7 @@ export function tryEvaluateExpression(
   try {
     return { ok: true, value: evaluateExpression(source, variables) }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return {
-      ok: false,
-      error: message,
-      diagnostic: {
-        code:
-          error instanceof ExpressionDiagnosticError
-            ? error.code
-            : 'invalid_argument',
-        message,
-      },
-    }
+    const diagnostic = getExpressionDiagnostic(error)
+    return { ok: false, error: diagnostic.message, diagnostic }
   }
 }

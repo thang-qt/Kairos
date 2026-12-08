@@ -40,7 +40,7 @@ import {
 const DEFAULT_CONCURRENCY = 1
 const DEFAULT_TEMPERATURE = 0.7
 const DEFAULT_TIMEOUT_MS = 180_000
-const SPEC_FENCE = '```spec'
+const UI_FENCE = /(?:^|\n)[ \t]*```(?:spec|genui)[ \t\r]*(?=\n|$)/
 
 async function main() {
   const { flags } = parseCliArgs(process.argv.slice(2))
@@ -397,7 +397,7 @@ async function runPrompt({
     record.deltaTimeline = outcome.deltaTimeline ?? null
     record.text = outcome.text
     record.textLength = outcome.text.length
-    record.blocksEmitted = countOccurrences(outcome.text, SPEC_FENCE)
+    record.blocksEmitted = countFences(outcome.text)
     if (outcome.note) record.transportNote = outcome.note
   } catch (error) {
     record.error = {
@@ -407,7 +407,7 @@ async function runPrompt({
     if (error.partialText) {
       record.text = error.partialText
       record.textLength = error.partialText.length
-      record.blocksEmitted = countOccurrences(error.partialText, SPEC_FENCE)
+      record.blocksEmitted = countFences(error.partialText)
     }
     if (error.latencyMs) record.latencyMs = error.latencyMs
   }
@@ -415,20 +415,13 @@ async function runPrompt({
   return record
 }
 
-function countOccurrences(text, needle) {
-  if (!text) return 0
-  let count = 0
-  let index = text.indexOf(needle)
-  while (index !== -1) {
-    count += 1
-    index = text.indexOf(needle, index + needle.length)
-  }
-  return count
+function countFences(text) {
+  return [...text.matchAll(new RegExp(UI_FENCE, 'g'))].length
 }
 
 /**
  * One /chat/completions call. Streaming is the default because the time to the
- * first ```spec byte is only observable while the answer streams; a provider
+ * first GenUI fence is only observable while the answer streams; a provider
  * that answers with plain JSON is handled as well and reports that timing as
  * unobservable instead of pretending.
  */
@@ -568,7 +561,7 @@ async function readResponse(
       if (delta) {
         text += delta
         deltaTimeline.push([text.length, Date.now() - startedAt])
-        if (firstSpecFenceAt === null && text.includes(SPEC_FENCE)) {
+        if (firstSpecFenceAt === null && UI_FENCE.test(text)) {
           // Observable at delta granularity: the fence arrived in this chunk.
           firstSpecFenceAt = Date.now()
         }

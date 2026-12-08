@@ -324,3 +324,62 @@ stream mode. Use `--token-field max_completion_tokens` when appropriate for
 the chosen compatible provider; do not compare runs with different effective
 budgets without noting it. Use `--dry-run` to validate configuration without
 sending a request, or `--replay` to use fixtures without a live model.
+
+## Compact authoring experiment
+
+Use the same 46-prompt corpus, exact model and stream settings for each arm.
+The JSON Patch system prompt stays the default; pass the generated compact
+system prompt through `--system-prompt` for the opt-in comparison arm.
+The recorder recognizes both `spec and `genui fences. A fence is not a
+meaningful result; use browser paint instrumentation for that metric.
+
+For each model, provide the final per-model directories containing the 46
+individual JSON recordings. Browser replay is offline and accepts either
+authoring format. Keep the arms in separate output directories:
+
+```bash
+node scripts/genui-eval/browser.mjs "$PATCH_RECORDINGS" --out "$PATCH_BROWSER"
+node scripts/genui-eval/browser.mjs "$COMPACT_RECORDINGS" --out "$COMPACT_BROWSER"
+node scripts/genui-eval/compare-authoring.mjs --patch "$PATCH_RECORDINGS" \
+  --compact "$COMPACT_RECORDINGS" --patch-browser "$PATCH_BROWSER/browser-report.json" \
+  --compact-browser "$COMPACT_BROWSER/browser-report.json" --blind --out "$COMPARISON"
+```
+
+Use Node 24 or later for direct TypeScript loading by the comparison tool.
+It checks corpus, model, settings, and prompt hashes. Different ephemeral
+localhost bridge ports are allowed; the operator must keep their upstream
+provider unchanged. Both arms go through the same production splitter and
+completed-interface validator. The report counts empty, truncated, wrong-format,
+and malformed responses separately from actual transport errors. "Repair needed"
+is a first-pass failure proxy, not an observed retry: this one-pass experiment
+does not invoke a repair model. Completion tokens include whatever the provider
+reports, potentially including reasoning. Browser replay checks exact one-shot
+vs streamed DOM outcomes; for mathematical oracles it runs interactions on the
+four supported prompts only. Run browsers with `--recorded-timing` if acceptable
+to replay captured provider delays; ordinary replay latency is local-only.
+
+For blind visual review give the reviewer only the comparison's `blind-review/`
+folder and the rubric above. Keep `blind-review-key.json` private until ratings
+are locked. No visual rating is inferred from structural scores or screenshots.
+
+Replay the four known calculator, converter, and dashboard failures without
+contacting a model by pointing the browser runner at any of the saved original
+or revised recording directories:
+
+```bash
+node scripts/genui-eval/browser.mjs "$LEGACY_RECORDINGS" \
+  --only calc-mortgage-payment,calc-savings-goal,conv-data-sizes,dash-revenue-region \
+  --out "$REGRESSION_REPLAY"
+```
+
+Omit `--require-behavior` for historically failed generations so the run writes
+and reports their known oracle failures rather than treating them as runner
+failures. Browser and parity errors still fail the command.
+
+Fresh browser reports also include a **provider-prefix availability estimate**
+when a complete capture timeline exists. At the first meaningful paint during
+fast replay, the browser records how many characters it has received. The
+runner maps that prefix to the provider delta that delivered it. Paint may
+lag ingestion or follow the end of the fast stream, so this can overestimate
+the earliest sufficient prefix. It is not actual provider-to-browser paint
+latency. Browser reports produced before this field report a missing value.

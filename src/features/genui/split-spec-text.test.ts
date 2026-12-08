@@ -580,3 +580,97 @@ describe('splitAssistantText', function () {
     expect(mayContainSpec('has ```spec block')).toBe(true)
   })
 })
+
+describe('compact GenUI fences', function () {
+  const opener = '```genui'
+  const closer = '```'
+  const first =
+    '<Interface><State name="a" initial="1"/><Metric label="First" value="@a"/>'
+  const second =
+    '<Interface><State name="a" initial="2"/><Metric label="Second" value="@a"/></Interface>'
+
+  it('publishes completed compact tags on an unfinished line and retains previously published identities', function () {
+    const splitter = createSpecSplitter()
+    const start = `Before\n${opener}\n${first}`
+    const early = splitter.split([start])
+    const [before] = blocks(early)
+    expect(before?.streaming).toBe(true)
+    const earlyElements = Object.values(before?.spec?.elements ?? {})
+    const metric = earlyElements.find((element) => element.type === 'Metric')
+    expect(metric?.props.label).toBe('First')
+    const later = splitter.split([`${start}<Metric label="Next" value="3"/>`])
+    const [after] = blocks(later)
+    expect(after?.id).toBe(before?.id)
+    expect(after?.revision).toBeGreaterThan(before?.revision ?? 0)
+    expect(Object.values(after?.spec?.elements ?? {})).toContainEqual(metric)
+    expect(Object.values(before?.spec?.elements ?? {})).toEqual(earlyElements)
+  })
+
+  it('matches one-shot compilation at every character boundary across mixed prose and both formats', function () {
+    const text = `Before\n${opener}\n${first}</Interface>\n${closer}\nMiddle\n${fence([rootPatch, cardPatch])}\nMore\n${opener}\n${second}\n${closer}\nAfter`
+    const stream = createSpecSplitter()
+    for (let end = 1; end <= text.length; end += 1) {
+      const progress = stream.split([text.slice(0, end)])
+      expect(proseOf(progress)).not.toMatch(/<Interface|<Metric|```genui/)
+    }
+    const result = stream.split([text], true)
+    const oneShot = splitAssistantText([text])
+    expect(result).toEqual(oneShot)
+    expect(result.segments.map((segment) => segment.kind)).toEqual([
+      'text',
+      'spec',
+      'text',
+      'spec',
+      'text',
+      'spec',
+      'text',
+    ])
+    const [one, legacy, two] = blocks(result)
+    expect(one?.spec?.state?.a).toBe(1)
+    expect(legacy?.spec?.elements.root?.type).toBe('Card')
+    expect(two?.spec?.state?.a).toBe(2)
+    expect(two?.id).not.toBe(one?.id)
+  })
+
+  it('continues a compact tag and closing marker across content parts without feeding early input twice', function () {
+    const splitAt = first.indexOf('First') + 2
+    const lead = `${opener}\n${first.slice(0, splitAt)}`
+    const middle = `${first.slice(splitAt)}</Interface>\n${closer.slice(0, 2)}`
+    const tail = `${closer.slice(2)}\nAfter`
+    const stream = createSpecSplitter()
+    stream.split([lead])
+    stream.split([lead, middle])
+    const result = stream.split([lead, middle, tail], true)
+    expect(blocks(result)).toEqual(
+      blocks(splitAssistantText([lead + middle + tail])),
+    )
+    expect(proseOf(result).trim()).toBe('After')
+  })
+
+  it('reuses an unchanged snapshot for incomplete tags and refuses oversized streamed bodies', function () {
+    const splitter = createSpecSplitter()
+    const prefix = `${opener}\n${first}`
+    const [original] = blocks(splitter.split([prefix]))
+    const incomplete = `${prefix}<Metric label="`
+    expect(blocks(splitter.split([incomplete]))[0]).toBe(original)
+    const oversized = `${incomplete}${'x'.repeat(40_000)}`
+    const mid = splitter.split([oversized])
+    expect(blocks(mid)[0]?.overflow).toBe(true)
+    const final = splitter.split([`${oversized}\n${closer}\nProse`], true)
+    expect(final.overflow).toBe(true)
+    expect(proseOf(final).trim()).toBe('Prose')
+  })
+
+  it('never exposes malformed compact markup as prose and leaves genuine Markdown code alone', function () {
+    const hidden = splitAssistantText([
+      `Intro\n${opener}\n<Invalid secret="hide"\n${closer}\nAfter`,
+    ])
+    expect(proseOf(hidden)).not.toMatch(/Invalid|secret|hide/)
+    expect(blocks(hidden)[0]?.diagnostics.length).toBeGreaterThan(0)
+    const code = `\`\`\`markdown\n${opener}\n${first}\n${closer}`
+    const visible = splitAssistantText([code])
+    expect(visible.hasSpec).toBe(false)
+    expect(proseOf(visible)).toContain(first)
+    expect(mayContainSpec(opener)).toBe(true)
+  })
+})

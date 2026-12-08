@@ -58,6 +58,11 @@ func TestLoadConfigGenUIEnabled(t *testing.T) {
 // returns the system prompt the provider actually received.
 func runGenUIPromptCapture(t *testing.T, genUIEnabled bool, userEnabled ...bool) string {
 	t.Helper()
+	return runGenUIPromptCaptureWithMode(t, genUIEnabled, genUIPromptFull, userEnabled...)
+}
+
+func runGenUIPromptCaptureWithMode(t *testing.T, genUIEnabled bool, mode string, userEnabled ...bool) string {
+	t.Helper()
 
 	var capturedRequest ChatGenerationRequest
 	testServer := newTestApp(t, func(config *Config) {
@@ -65,6 +70,7 @@ func runGenUIPromptCapture(t *testing.T, genUIEnabled bool, userEnabled ...bool)
 		config.SystemProviderLabel = "Server Default"
 		config.SystemProviderStaticModels = []string{"test-model"}
 		config.GenUIEnabled = genUIEnabled
+		config.GenUIPromptMode = mode
 	})
 	testServer.app.providers.drivers[openAIProviderKind] = fakeProviderDriver{
 		models: []ProviderModel{{
@@ -178,5 +184,86 @@ func TestGenUILegacyMigrationCannotOverwriteExistingAccountChoice(t *testing.T) 
 	}
 	if saved := update(false, true); !saved.GenUIEnabled {
 		t.Fatal("legacy migration overwrote a newer account choice")
+	}
+}
+
+func TestCompactGenUIPromptIsOptInAndRespectsPreferences(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("GENUI_PROMPT_MODE", genUIPromptCompact)
+	if config, err := LoadConfig(); err != nil || config.GenUIPromptMode != genUIPromptCompact {
+		t.Fatalf("compact mode: %q %v", config.GenUIPromptMode, err)
+	}
+	for _, tc := range []struct {
+		name                                string
+		serverEnabled, userEnabled, compact bool
+	}{
+		{"enabled", true, true, true},
+		{"account disabled", true, false, false},
+		{"server disabled", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prompt := runGenUIPromptCaptureWithMode(t, tc.serverEnabled, genUIPromptCompact, tc.userEnabled)
+			if strings.Contains(prompt, "<Interface>") != tc.compact ||
+				strings.Contains(prompt, strings.TrimSpace(genUICatalogPrompt)) ||
+				strings.Contains(prompt, "load_skill") {
+				t.Fatalf("unexpected compact prompt for server=%t, account=%t", tc.serverEnabled, tc.userEnabled)
+			}
+			if tc.compact && !strings.Contains(prompt, strings.TrimSpace(genUICompactPrompt)) {
+				t.Fatal("compact mode did not append the generated catalog guide")
+			}
+		})
+	}
+}
+
+func TestDisabledGenUIHidesCompactProtocolFromCheckpointsAndFinalAnswers(t *testing.T) {
+	const before = "First.\n"
+	const compact = "```genui\n<Interface>\n<Metric label=\"Secret\" value={12}/>\n</Interface>\n```\n"
+	const baseline = "```spec\nprivate\n```\n"
+	const after = "Last."
+	full := before + compact + baseline + after
+	for end := len(before); end <= len(full); end++ {
+		chunks := withoutGenUISegments([]ProviderTextSegment{{Text: full[:end], Phase: "final_answer"}}, false)
+		if len(chunks) != 1 || chunks[0].Phase != "final_answer" || !strings.HasPrefix(before+after, chunks[0].Text) {
+			t.Fatalf("leaked or changed streamed text at %d: %+v", end, chunks)
+		}
+	}
+	final := withoutGenUISegments([]ProviderTextSegment{{Text: full}}, true)
+	if len(final) != 1 || final[0].Text != before+after {
+		t.Fatalf("unexpected final text: %+v", final)
+	}
+	markdown := "````md\n```genui\nexample\n```\n````"
+	final = withoutGenUISegments([]ProviderTextSegment{{Text: markdown}}, true)
+	if len(final) != 1 || final[0].Text != markdown {
+		t.Fatalf("changed ordinary Markdown: %+v", final)
+	}
+}
+
+func TestDisabledGenUIStripsMarkersSplitAcrossProviderItems(t *testing.T) {
+	for _, fence := range []string{compactGenUIFence, baselineGenUIFence} {
+		for open := 1; open < len(fence); open++ {
+			for close := 1; close < 3; close++ {
+				input := []ProviderTextSegment{
+					{Text: "First.\n" + fence[:open], Phase: "commentary", ItemID: "part-a"},
+					{Text: fence[open:] + "\nhidden\n" + strings.Repeat("`", close), Phase: "final_answer", ItemID: "part-b"},
+					{Text: strings.Repeat("`", 3-close) + "\nLast.", Phase: "final_answer", ItemID: "part-c"},
+				}
+				got := withoutGenUISegments(input, true)
+				if len(got) != 2 || got[0].Text != "First.\n" || got[1].Text != "Last." ||
+					got[0].Phase != "commentary" || got[0].ItemID != "part-a" ||
+					got[1].Phase != "final_answer" || got[1].ItemID != "part-c" {
+					t.Fatalf("split fence %q at %d/%d leaked or changed metadata: %+v", fence, open, close, got)
+				}
+			}
+		}
+	}
+	input := []ProviderTextSegment{{Text: "First.\n``"}, {Text: "`g"}, {Text: "en"}}
+	got := withoutGenUISegments(input, false)
+	if len(got) != 1 || got[0].Text != "First.\n" {
+		t.Fatalf("partially streamed marker was visible: %+v", got)
+	}
+	markdown := []ProviderTextSegment{{Text: "````md\n```g"}, {Text: "enui\nplain sample\n````"}}
+	got = withoutGenUISegments(markdown, true)
+	if len(got) != 2 || got[0] != markdown[0] || got[1] != markdown[1] {
+		t.Fatalf("changed nested Markdown sample: %+v", got)
 	}
 }

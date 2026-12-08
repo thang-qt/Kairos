@@ -17,7 +17,8 @@ import {
   isWithinGenUITreeBudget,
   sanitizeGenUIWatchers,
 } from './split-spec-text'
-import { genuiComputedFunctions } from './genui-functions'
+import { genuiFunctionsForGraph } from './genui-functions'
+import { compactDerivedGraph } from './genui-derived'
 import { GenUIFallback, handlers, registry } from './registry'
 
 /**
@@ -141,6 +142,11 @@ export function GenUIRenderer({
     () => isWithinGenUITreeBudget(safeSpec, snapshot),
     [safeSpec, snapshot],
   )
+  const graph = compactDerivedGraph(safeSpec)
+  const functions = useMemo(
+    () => genuiFunctionsForGraph(graph, store.getSnapshot),
+    [graph, store],
+  )
   const actionHandlers = useMemo(
     () =>
       handlers(
@@ -155,7 +161,7 @@ export function GenUIRenderer({
         registry={registry}
         store={store}
         handlers={actionHandlers}
-        functions={genuiComputedFunctions}
+        functions={functions}
       >
         <ActionBridge bridgeRef={bridgeRef} />
         {withinBudget ? (
