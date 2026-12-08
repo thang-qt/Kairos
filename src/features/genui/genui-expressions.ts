@@ -1465,6 +1465,22 @@ function formatNumberValue(value: number, digits: number): string {
   return signIsMeaningful ? `-${text}` : text
 }
 
+// Convert bounded numeric HSL channels to a canonical opaque CSS hex color.
+function hslHex(hue: number, saturation: number, lightness: number): string {
+  const h = ((hue % 360) + 360) % 360
+  const s = Math.max(0, Math.min(100, saturation)) / 100
+  const l = Math.max(0, Math.min(100, lightness)) / 100
+  const chroma = s * Math.min(l, 1 - l)
+  function channel(offset: number) {
+    const k = (offset + h / 30) % 12
+    const value = l - chroma * Math.max(-1, Math.min(k - 3, 9 - k, 1))
+    return Math.round(255 * value)
+      .toString(16)
+      .padStart(2, '0')
+  }
+  return '#' + channel(0) + channel(8) + channel(4)
+}
+
 function normalizeSliceIndex(value: number, length: number): number {
   const integer = Math.trunc(value)
   const offset = integer < 0 ? length + integer : integer
@@ -1486,6 +1502,13 @@ function callBuiltin(
   }
 
   switch (name) {
+    case 'hsl':
+      requireArity(name, args, 3, 3)
+      return hslHex(
+        requireNumber(args[0], 'hsl()'),
+        requireNumber(args[1], 'hsl()'),
+        requireNumber(args[2], 'hsl()'),
+      )
     case 'pow': {
       requireArity(name, args, 2, 2)
       return finiteResult(

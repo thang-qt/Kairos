@@ -1,10 +1,10 @@
-# Compact GenUI authoring experiment
+# Compact GenUI authoring
 
 A compact `genui fence is an authoring format, not a second runtime. Raw
 Markdown is still ordinary prose. A fence owns one scope. Its streaming
 compiler appends nested tags to a bounded json-render tree, and the existing
 renderer owns state and interaction. The original `spec JSON Patch fence is
-the default authoring format and the experimental control.
+retained only as an experimental control in the evaluation tools.
 
 ## Boundaries
 
@@ -35,11 +35,9 @@ unless the author explicitly chooses a container with decoration.
 
 ## Try it locally
 
-Set `GENUI_PROMPT_MODE=compact` on the Go server and restart the dev server
-when convenient. The account's GenUI preference still controls whether
-interfaces are generated. Unset the variable (or use `full`) to return to
-JSON Patch. `skills` remains a separate explicit mode. Both representations
-remain readable for already stored answers. Regenerate the two prompt
+Enable **Interactive responses** in Chat defaults. The default authoring
+format is compact. The optional `GENUI_PROMPT_MODE=skills` mode uses the same grammar and
+defers advanced guides. Legacy Patch answers are only replayed in evaluation. Regenerate the two prompt
 artifacts with `pnpm genui:prompt`; the compact guide is checked against
 the real compiler and runtime before output is written.
 

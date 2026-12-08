@@ -299,6 +299,7 @@ function createCompactMarker(): CompactMarker {
 }
 
 type SplitterState = {
+  legacyPatch: boolean
   parts: Array<PartState | undefined>
   pieces: Array<Piece>
   /** Provider metadata changes don't end a Markdown line. */
@@ -669,7 +670,10 @@ function processLine(state: SplitterState, part: number, line: string): void {
     pushText(state, part, line)
     return
   }
-  if (!state.fence && (trimmed === '```spec' || trimmed === '```genui')) {
+  if (
+    !state.fence &&
+    (trimmed === '```genui' || (state.legacyPatch && trimmed === '```spec'))
+  ) {
     openBlock(state, part, trimmed === '```spec' ? 'spec' : 'genui')
     return
   }
@@ -711,9 +715,8 @@ function processLine(state: SplitterState, part: number, line: string): void {
     pushText(state, part, '')
     return
   }
-  // Patches outside a fence still render (models occasionally forget the
-  // fence); anything else is prose.
-  const patch = parseSpecStreamLine(trimmed)
+  // Legacy evaluation also covers models that omit the patch fence.
+  const patch = state.legacyPatch ? parseSpecStreamLine(trimmed) : null
   if (patch) {
     const block = ensureLooseBlock(state, part)
     block.bodyLine += 1
@@ -723,11 +726,12 @@ function processLine(state: SplitterState, part: number, line: string): void {
   pushText(state, part, line)
 }
 
-function isPendingSpecMarker(line: string): boolean {
+function isPendingSpecMarker(line: string, legacyPatch: boolean): boolean {
   const trimmed = line.trim()
   return (
     trimmed.length > 0 &&
-    ('```spec'.startsWith(trimmed) || '```genui'.startsWith(trimmed))
+    ('```genui'.startsWith(trimmed) ||
+      (legacyPatch && '```spec'.startsWith(trimmed)))
   )
 }
 
@@ -735,13 +739,17 @@ function assemble(state: SplitterState): SplitAssistantTextResult {
   const segments: Array<AssistantSegment> = []
   const tail = state.line
   const pendingMarker =
-    !state.fence && !state.markdownFence && isPendingSpecMarker(tail)
+    !state.fence &&
+    !state.markdownFence &&
+    isPendingSpecMarker(tail, state.legacyPatch)
   let hasSpec = pendingMarker
   let overflow = false
   const visibleTail =
     !state.fence &&
     !pendingMarker &&
-    (state.markdownFence || !/^\s*\{\s*(?:"op"|"path")/.test(tail)) &&
+    (!state.legacyPatch ||
+      state.markdownFence ||
+      !/^\s*\{\s*(?:"op"|"path")/.test(tail)) &&
     !state.textOverflow
       ? tail.slice(0, MAX_TOTAL_TEXT_BYTES - state.textBytes)
       : ''
@@ -849,8 +857,10 @@ function appendPartDelta(
 
 function createState(
   nextRevision: SplitterState['nextRevision'],
+  legacyPatch: boolean,
 ): SplitterState {
   return {
+    legacyPatch,
     parts: [],
     pieces: [],
     line: '',
@@ -877,13 +887,13 @@ function createState(
  * JSON Patch and prose retain their line semantics. Compact body bytes feed
  * the incremental compiler immediately once they cannot be a closing fence.
  */
-export function createSpecSplitter(): SpecSplitter {
+export function createSpecSplitter({ legacyPatch = false } = {}): SpecSplitter {
   let revision = 0
   function nextRevision(increment = 1) {
     revision += increment
     return revision
   }
-  let state = createState(nextRevision)
+  let state = createState(nextRevision, legacyPatch)
   let ended = false
 
   function split(
@@ -904,7 +914,7 @@ export function createSpecSplitter(): SpecSplitter {
             (index < state.parts.length - 1 && parts[index] !== part.text)),
       )
     ) {
-      state = createState(nextRevision)
+      state = createState(nextRevision, legacyPatch)
       ended = false
     }
     if (ended) return assemble(state)
@@ -935,11 +945,12 @@ export function createSpecSplitter(): SpecSplitter {
 /** One-shot split for callers that already have the whole answer. */
 export function splitAssistantText(
   parts: ReadonlyArray<string>,
+  options?: { legacyPatch?: boolean },
 ): SplitAssistantTextResult {
-  return createSpecSplitter().split(parts, true)
+  return createSpecSplitter(options).split(parts, true)
 }
 
 /** True when the text contains at least one spec fence opener. Cheap pre-check. */
 export function mayContainSpec(text: string): boolean {
-  return text.includes('```spec') || text.includes('```genui')
+  return text.includes('```genui')
 }

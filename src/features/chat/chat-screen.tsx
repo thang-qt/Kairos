@@ -50,9 +50,6 @@ import { GlobalShortcuts } from '@/components/global-shortcuts'
 import { useConversationExport } from '@/features/chat/export/use-conversation-export'
 import { useChatSettings } from '@/app/preferences/app-preferences'
 import {
-  appQueryKeys,
-  updatePreferences,
-  type ModelsPayload,
   useCapabilitiesQuery,
   useChatSettingsPreferencesQuery,
   useModelsQuery,
@@ -118,31 +115,12 @@ export function ChatScreen({
   useEffect(() => {
     useGenUIStore.getState().setEnabled(genuiEnabled)
   }, [genuiEnabled])
-  const genuiPreferences = modelsQuery.data?.preferences
-  const accountGenuiEnabled = genuiPreferences?.genuiConfigured
-    ? genuiPreferences.genuiEnabled
-    : undefined
+  const accountGenuiEnabled =
+    modelsQuery.data?.preferences.genuiEnabled === true
   useEffect(() => {
     useGenUIStore.getState().setUserEnabled(accountGenuiEnabled)
     return () => useGenUIStore.getState().setUserEnabled(undefined)
   }, [accountGenuiEnabled])
-  const shouldMigrateGenuiOptOut =
-    genuiPreferences?.genuiConfigured === false &&
-    settings.genuiEnabled === false
-  useEffect(() => {
-    if (!shouldMigrateGenuiOptOut) return
-    // Preserve a previous device opt-out, but never supersede an account
-    // choice another device made between the read and this migration.
-    void updatePreferences({ genuiEnabled: false, genuiOnlyIfUnset: true })
-      .then((preferences) => {
-        queryClient.setQueryData<ModelsPayload>(appQueryKeys.models, (value) =>
-          value ? { ...value, preferences } : value,
-        )
-      })
-      .catch(() => {
-        /* The local renderer still honors the existing opt-out. */
-      })
-  }, [queryClient, shouldMigrateGenuiOptOut])
   const { isMobile } = useAppMobile(queryClient)
   const {
     sessionsReady,

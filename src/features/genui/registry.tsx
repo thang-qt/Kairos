@@ -792,6 +792,11 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
           style={{
             ...layoutStyle(props),
             ...aspectRatioStyle(props.aspectRatio),
+            backgroundColor:
+              typeof props.fill === 'string' &&
+              /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(props.fill)
+                ? props.fill
+                : undefined,
           }}
         >
           {children}

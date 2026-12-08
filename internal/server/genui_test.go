@@ -9,11 +9,11 @@ import (
 )
 
 func TestGenUICatalogPromptIsEmbedded(t *testing.T) {
-	prompt := strings.TrimSpace(genUICatalogPrompt)
+	prompt := strings.TrimSpace(genUICompactPrompt)
 	if len(prompt) < 1000 {
 		t.Fatalf("embedded GenUI catalog prompt is too short (%d bytes); run `pnpm genui:prompt`", len(prompt))
 	}
-	for _, want := range []string{"AVAILABLE COMPONENTS", "```spec", "LineChart", "send_message"} {
+	for _, want := range []string{"AVAILABLE COMPONENTS", "<Interface>", "LineChart", "bind="} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("embedded GenUI catalog prompt missing %q", want)
 		}
@@ -26,10 +26,10 @@ func TestAppendGenUIPrompt(t *testing.T) {
 	if !strings.HasPrefix(merged, base) {
 		t.Fatal("appendGenUIPrompt did not keep the base prompt first")
 	}
-	if !strings.Contains(merged, strings.TrimSpace(genUICatalogPrompt)) {
+	if !strings.Contains(merged, strings.TrimSpace(genUICompactPrompt)) {
 		t.Fatal("appendGenUIPrompt did not append the catalog prompt")
 	}
-	if got := appendGenUIPrompt(""); got != strings.TrimSpace(genUICatalogPrompt) {
+	if got := appendGenUIPrompt(""); got != strings.TrimSpace(genUICompactPrompt) {
 		t.Fatal("appendGenUIPrompt with an empty base should return the catalog prompt alone")
 	}
 }
@@ -60,7 +60,7 @@ func TestLoadConfigGenUIEnabled(t *testing.T) {
 // returns the system prompt the provider actually received.
 func runGenUIPromptCapture(t *testing.T, genUIEnabled bool, userEnabled ...bool) string {
 	t.Helper()
-	return runGenUIPromptCaptureWithMode(t, genUIEnabled, genUIPromptFull, userEnabled...)
+	return runGenUIPromptCaptureWithMode(t, genUIEnabled, genUIPromptCompact, userEnabled...)
 }
 
 func runGenUIPromptCaptureWithMode(t *testing.T, genUIEnabled bool, mode string, userEnabled ...bool) string {
@@ -118,22 +118,35 @@ func runGenUIPromptCaptureWithMode(t *testing.T, genUIEnabled bool, mode string,
 }
 
 func TestGenUIPromptAppendedToProviderRequestWhenEnabled(t *testing.T) {
-	prompt := runGenUIPromptCapture(t, true)
+	prompt := runGenUIPromptCapture(t, true, true)
 	if !strings.Contains(prompt, "AVAILABLE COMPONENTS") {
 		t.Fatal("system prompt is missing the GenUI catalog component list")
 	}
-	if !strings.Contains(prompt, "```spec") {
-		t.Fatal("system prompt is missing the ```spec output instructions")
-	}
-	if !strings.Contains(prompt, "send_message") {
-		t.Fatal("system prompt is missing the GenUI action list")
+	if !strings.Contains(prompt, "<Interface>") || strings.Contains(prompt, "JSON Patch") {
+		t.Fatal("system prompt should teach compact authoring only")
 	}
 }
 
 func TestGenUIPromptOmittedWhenDisabled(t *testing.T) {
-	prompt := runGenUIPromptCapture(t, false)
+	prompt := runGenUIPromptCapture(t, false, true)
 	if strings.Contains(prompt, "AVAILABLE COMPONENTS") {
 		t.Fatal("system prompt must not contain GenUI instructions when GENUI is disabled")
+	}
+}
+
+func TestNewAccountsDefaultToPlainResponses(t *testing.T) {
+	prompt := runGenUIPromptCapture(t, true)
+	if strings.Contains(prompt, "AVAILABLE COMPONENTS") || !strings.Contains(prompt, "Interactive responses are disabled") {
+		t.Fatal("unset account preference must suppress GenUI instructions")
+	}
+	testServer := newTestApp(t, nil)
+	cookie := signupAndRequireCookie(t, testServer, "genui-default@example.com")
+	recorder := performJSONRequest(t, testServer.handler, http.MethodGet, "/api/me/preferences", nil, []*http.Cookie{cookie})
+	assertStatusCode(t, recorder, http.StatusOK)
+	var result preferencesResponse
+	decodeResponseJSON(t, recorder, &result)
+	if result.Preferences.GenUIEnabled || result.Preferences.GenUIConfigured {
+		t.Fatal("new accounts should default to disabled without storing an explicit choice")
 	}
 }
 
@@ -189,7 +202,7 @@ func TestGenUILegacyMigrationCannotOverwriteExistingAccountChoice(t *testing.T) 
 	}
 }
 
-func TestCompactGenUIPromptIsOptInAndRespectsPreferences(t *testing.T) {
+func TestCompactGenUIPromptRespectsPreferences(t *testing.T) {
 	t.Setenv("APP_ENV", "development")
 	t.Setenv("GENUI_PROMPT_MODE", genUIPromptCompact)
 	if config, err := LoadConfig(); err != nil || config.GenUIPromptMode != genUIPromptCompact {
@@ -206,7 +219,7 @@ func TestCompactGenUIPromptIsOptInAndRespectsPreferences(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			prompt := runGenUIPromptCaptureWithMode(t, tc.serverEnabled, genUIPromptCompact, tc.userEnabled)
 			if strings.Contains(prompt, "<Interface>") != tc.compact ||
-				strings.Contains(prompt, strings.TrimSpace(genUICatalogPrompt)) ||
+				strings.Contains(prompt, "JSON Patch") ||
 				strings.Contains(prompt, "load_skill") {
 				t.Fatalf("unexpected compact prompt for server=%t, account=%t", tc.serverEnabled, tc.userEnabled)
 			}

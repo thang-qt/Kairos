@@ -1,11 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import {
-  createSpecSplitter,
+  createSpecSplitter as createDefaultSplitter,
   mayContainSpec,
-  splitAssistantText,
+  splitAssistantText as splitDefaultAssistantText,
   type SplitAssistantTextResult,
   type SpecBlock,
 } from './split-spec-text'
+
+function createSpecSplitter() {
+  return createDefaultSplitter({ legacyPatch: true })
+}
+
+function splitAssistantText(parts: ReadonlyArray<string>) {
+  return splitDefaultAssistantText(parts, { legacyPatch: true })
+}
+
+it('does not mount legacy fenced or loose patches in the live splitter', function () {
+  const patch = '{"op":"add","path":"/root","value":"legacy"}'
+  for (const source of [patch, ['```spec', patch, '```'].join('\n')]) {
+    expect(splitDefaultAssistantText([source]).hasSpec).toBe(false)
+  }
+  expect(
+    splitDefaultAssistantText([
+      '```genui\n<Interface><Text content="Live"/></Interface>\n```',
+    ]).hasSpec,
+  ).toBe(true)
+})
 
 function fence(lines: Array<string>): string {
   return `\`\`\`spec\n${lines.join('\n')}\n\`\`\``
@@ -577,7 +597,7 @@ describe('splitAssistantText', function () {
 
   it('detects fence openers cheaply', function () {
     expect(mayContainSpec('plain text')).toBe(false)
-    expect(mayContainSpec('has ```spec block')).toBe(true)
+    expect(mayContainSpec('has ```spec block')).toBe(false)
   })
 })
 

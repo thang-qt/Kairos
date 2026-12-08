@@ -28,10 +28,8 @@ vi.mock('@/app/preferences/app-preferences', function mockPreferences() {
 })
 
 const specFence = [
-  '```spec',
-  '{"op":"add","path":"/root","value":"root"}',
-  '{"op":"add","path":"/elements/root","value":{"type":"Card","props":{"title":"Interest calculator"},"children":["body"]}}',
-  '{"op":"add","path":"/elements/body","value":{"type":"Text","props":{"content":"Adjust the slider to explore."},"children":[]}}',
+  '```genui',
+  '<Interface><Card title="Interest calculator"><Text content="Adjust the slider to explore."/></Card></Interface>',
   '```',
 ].join('\n')
 

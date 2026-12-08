@@ -101,6 +101,9 @@ func NewApp(config Config) (*App, error) {
 	runtime.mcp = mcp
 	runtime.SetGenUIEnabled(config.GenUIEnabled)
 	runtime.genUIPromptMode = config.GenUIPromptMode
+	if config.ChatSkillsEnabled {
+		runtime.chatSkills = builtinChatSkills
+	}
 
 	app := &App{
 		mcp:           mcp,

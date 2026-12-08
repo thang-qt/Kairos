@@ -151,12 +151,12 @@ function checkCompactBehaviors(guide) {
   const blocks = result.segments
     .filter((segment) => segment.kind === 'spec')
     .map((segment) => segment.block)
-  assert.equal(blocks.length, 5, 'Expected five compact teaching examples')
+  assert.equal(blocks.length, 6, 'Expected six compact teaching examples')
   for (const block of blocks) {
     assert.ok(block.spec && !block.overflow && !block.streaming)
     assert.deepEqual(block.diagnostics, [], 'Invalid compact teaching example')
   }
-  const [square, graph, svg, checklist, duration] = blocks.map(
+  const [square, graph, svg, hue, checklist, duration] = blocks.map(
     (block) => block.spec,
   )
   assert.equal(resolve(square, 'id-area').value, 25)
@@ -168,6 +168,8 @@ function checkCompactBehaviors(guide) {
   assert.equal(resolve(graph, 'id-trend', { rate: 4 }).data.at(-1).y, 20)
   assert.equal(resolve(svg, 'id-disc').shapes[0].attrs.r, 18)
   assert.equal(resolve(svg, 'id-disc', { radius: 24 }).shapes[0].attrs.r, 24)
+  assert.equal(resolve(hue, 'id-swatch').fill, '#89d28e')
+  assert.equal(resolve(hue, 'id-swatch', { hue: 0 }).fill, '#d28989')
   const section = checklist.elements['id-checklist']
   const repeat = checklist.elements[section.children[0]]
   const row = checklist.elements[repeat.children[0]]

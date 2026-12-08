@@ -117,13 +117,7 @@ export function ChatSettingsPanel() {
         >
           <Switch
             aria-label="Interactive responses"
-            checked={
-              ((preferences?.genuiConfigured
-                ? preferences.genuiEnabled
-                : undefined) ??
-                localSettings.genuiEnabled) &&
-              serverGenuiEnabled
-            }
+            checked={preferences?.genuiEnabled === true && serverGenuiEnabled}
             disabled={
               !serverGenuiEnabled ||
               !preferences ||

@@ -38,6 +38,17 @@ function renderBox(props: Record<string, unknown>) {
 }
 
 describe('Box primitive', function () {
+  it('paints data colors literally and declines CSS that is not hex', function () {
+    const valid = renderBox({ fill: '#3B6EA5', fillTone: 'accent' })
+    const swatch = valid.container.firstElementChild as HTMLElement
+    expect(swatch.style.backgroundColor).toBe('rgb(59, 110, 165)')
+    valid.unmount()
+    const invalid = renderBox({ fill: 'url(https://example.invalid/pixel)' })
+    const box = invalid.container.firstElementChild as HTMLElement
+    expect(box.style.backgroundColor).toBe('')
+    invalid.unmount()
+  })
+
   it('applies padding, radius and surface tokens', function () {
     const spec = specFrom([
       rootLine('root'),

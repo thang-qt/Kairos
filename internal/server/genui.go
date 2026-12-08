@@ -6,23 +6,13 @@ import (
 	"unicode"
 )
 
-// genUICatalogPrompt is generated from the frontend catalog
-// (src/features/genui/catalog.ts) by `pnpm genui:prompt`
-// (scripts/gen-genui-catalog.mjs). It instructs the model how to emit
-// ```spec fenced JSONL UI patches inline with its prose (json-render
-// "inline" mode), which the frontend renders progressively.
-//
-//go:embed genui_catalog_prompt.txt
-var genUICatalogPrompt string
-
 const (
 	genUIPromptCompact = "compact"
 	baselineGenUIFence = "```spec"
 	compactGenUIFence  = "```genui"
 )
 
-// genUICompactPrompt is an explicit experimental alternative; the default
-// prompt and skills mode continue to use the JSON Patch contract.
+// genUICompactPrompt is generated and behavior-checked by pnpm genui:prompt.
 //
 //go:embed genui_compact_prompt.txt
 var genUICompactPrompt string
@@ -31,7 +21,7 @@ var genUICompactPrompt string
 // system prompt. The renderer only ever draws components from the same
 // catalog, so this is the allowlist the model is constrained to.
 func appendGenUIPrompt(systemPrompt string) string {
-	return appendGenUISection(systemPrompt, genUICatalogPrompt)
+	return appendGenUISection(systemPrompt, genUICompactPrompt)
 }
 
 func appendGenUISection(systemPrompt, section string) string {

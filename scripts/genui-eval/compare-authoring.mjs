@@ -85,7 +85,9 @@ function ownFences(text) {
 function inspectAnswer(record, format, createSpecSplitter) {
   if (record.error) return { transportError: true, valid: null }
   const text = record.text ?? ''
-  const { segments, overflow } = createSpecSplitter().split([text], true)
+  const { segments, overflow } = createSpecSplitter({
+    legacyPatch: format === 'patch',
+  }).split([text], true)
   const fences = ownFences(text)
   const blocks = segments.filter((segment) => segment.kind === 'spec')
   const diagnostics = blocks.flatMap(({ block }) => block.diagnostics)

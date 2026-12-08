@@ -2,15 +2,12 @@ package server
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"strings"
 )
 
 const (
-	genUIPromptFull        = "full"
-	genUIPromptSkills      = "skills"
 	loadSkillToolName      = "load_skill"
 	maxSkillBytes          = 8 * 1024
 	maxSkillArgumentsBytes = 256
@@ -25,16 +22,9 @@ type builtinSkill struct {
 // IDs and model-visible descriptions are owned by the application. Never
 // interpret model input as a filename, URL, or command.
 //
-//go:embed skills/genui-composition.md
-var genUICompositionSkill string
-
-//go:embed skills/genui-interaction.md
-var genUIInteractionSkill string
-
-var genUISkills = []builtinSkill{
-	{"genui-composition", "Plan a sophisticated dashboard, comparison, or custom diagram.", genUICompositionSkill},
-	{"genui-interaction", "Wire calculators, simulations, charts driven by inputs, and dependent local controls.", genUIInteractionSkill},
-}
+// No guides ship in the loader-only build. Register trusted embedded guides
+// here when a feature needs an application-owned catalog.
+var builtinChatSkills []builtinSkill
 
 type skillRuntime struct {
 	fallback toolExecutor
@@ -56,7 +46,7 @@ func (runtime *skillRuntime) definition() ProviderTool {
 	return ProviderTool{
 		Type:        "function",
 		Name:        loadSkillToolName,
-		Description: "Read a built-in guide for the current answer before starting its UI. Do not call for plain prose or simple widgets. " + strings.Join(titles, " "),
+		Description: "Read a built-in guide only when its description matches the current task. Do not call for simple requests. " + strings.Join(titles, " "),
 		Strict:      true,
 		Parameters: map[string]any{
 			"type":                 "object",
@@ -112,44 +102,4 @@ func skillHistoryResult(call ProviderToolCall, result WebToolResult) WebToolResu
 		}
 	}
 	return result
-}
-
-// Extract the generated component and action references without inheriting the
-// verbose library tutorial. Fall back to full mode if the generator changes
-// its output format rather than advertising an incomplete catalog.
-func skillCatalogReference(prompt string) (string, bool) {
-	var sections []string
-	for _, title := range []string{"AVAILABLE COMPONENTS", "AVAILABLE ACTIONS"} {
-		var lines []string
-		for _, line := range strings.Split(prompt, "\n") {
-			if len(lines) == 0 {
-				if strings.HasPrefix(line, title) && strings.HasSuffix(line, ":") {
-					lines = append(lines, line)
-				}
-				continue
-			}
-			if strings.HasPrefix(line, "- ") {
-				lines = append(lines, line)
-			} else if strings.TrimSpace(line) != "" || len(lines) > 1 {
-				break
-			}
-		}
-		if len(lines) <= 1 {
-			return "", false
-		}
-		sections = append(sections, strings.Join(lines, "\n"))
-	}
-	return strings.Join(sections, "\n\n"), true
-}
-
-func appendGenUISkillsPrompt(prompt string) (string, bool) {
-	reference, ok := skillCatalogReference(genUICatalogPrompt)
-	if !ok {
-		return appendGenUIPrompt(prompt), false
-	}
-	const contract = "Answer in prose by default. Use a visual only if it teaches a relationship, supports a comparison, or lets the reader explore a result. Ground data in the conversation and label illustrative values.\n" +
-		"Start with a short lead-in. Use independent ```spec fences, one JSON Patch object per line. Add /root first, then /elements/<id> and /state values as needed. Each element has type, props and children (an array of existing element IDs, or [] for leaves). Use only the components below. Close the fence and resume prose.\n" +
-		"References are JSON Pointers. Use $state to read, $bindState for inputs, and $computed with \"expr\" to derive dependent values: {\"$computed\":\"expr\",\"args\":{\"source\":\"x * 2\",\"x\":{\"$state\":\"/x\"}}}. Seed bound state before first use. Put events in the element's on field; never trigger external actions without a user interaction. Avoid large or deeply nested trees.\n" +
-		"The catalog below is the complete vocabulary. For a sophisticated visual or nontrivial interaction, call load_skill with the appropriate ID before emitting the fence. A normal prose reply or simple static widget needs no skill."
-	return strings.TrimSpace(prompt + "\n\n" + contract + "\n\n" + reference), true
 }

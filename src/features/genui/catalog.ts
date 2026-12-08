@@ -166,10 +166,15 @@ export const genuiCatalog = defineCatalog(schema, {
         ...layoutSizing,
         aspectRatio: z.number().min(0.1).max(10).nullable(),
         clipChildren: z.boolean().nullable(),
+        fill: z
+          .string()
+          .regex(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i)
+          .describe('An exact hex swatch, or derive one with hsl(h, s, l)')
+          .nullish(),
       }),
       slots: ['default'],
       description:
-        'A bare styled container: the primitive to reach for when you need one explicit visual knob and no built-in structure. Give it padding, a radius, a border or a Card-like surface ("plain" none, "subtle"/"surface" tinted fills, "outline" border only), an aspectRatio (width/height, e.g. 1.5) for image or chart frames, and clipChildren to crop overflow. Use Stack/Row/Grid for flow layout and Card when you also need a title; Box is for pure styling.',
+        'A bare styled container: the primitive to reach for when you need one explicit visual knob and no built-in structure. Give it padding, a radius, a border or a Card-like surface ("plain" none, "subtle"/"surface" tinted fills, "outline" border only), an aspectRatio (width/height, e.g. 1.5) for image or chart frames, and clipChildren to crop overflow. Use fill for an exact hex color or a swatch computed with hsl(h, s, l); surface and fillTone are theme tokens. Use Stack/Row/Grid for flow layout and Card when you also need a title; Box is for pure styling.',
     },
     Divider: {
       props: z.object({}),
@@ -468,4 +473,4 @@ export type GenUICatalog = typeof genuiCatalog
 
 /** Expression vocabulary for the generated prompt. */
 export const genuiExpressionReference =
-  'Derive numbers with $computed instead of hardcoding results, so charts, tables and metrics recompute locally when a control moves. The general form is {"$computed":"expr","args":{"source":"<expression>", <name>: <value>}}: every arg except source becomes a variable, and any arg may be a {"$state":"/path"} reference. Expressions support + - * / % **, comparisons, && || !, ??, cond ? a : b, arrays, objects, a.b and a[i], and these functions: abs ceil floor round(x,d) trunc sign sqrt pow exp log log10 log2 sin cos tan asin acos atan atan2 hypot deg rad clamp lerp len sum average median min max map(arr,expr) filter(arr,expr) range(a,b,step) sort reverse slice join concat contains first last upper lower trim replace padStart padEnd formatNumber(v,d) toNumber if(c,a,b) coalesce, plus the constants pi and e. map and filter expose the current element and index as item and index. Expressions are interpreted in a sandbox with fixed budgets (no JS, no network, no unbounded loops), so never try to call methods or write statements. compoundSeries, compoundFinal, sum, average, min, max, subtract, clamp and round stay available for compound interest.'
+  'Derive numbers with $computed instead of hardcoding results, so charts, tables and metrics recompute locally when a control moves. The general form is {"$computed":"expr","args":{"source":"<expression>", <name>: <value>}}: every arg except source becomes a variable, and any arg may be a {"$state":"/path"} reference. Expressions support + - * / % **, comparisons, && || !, ??, cond ? a : b, arrays, objects, a.b and a[i], and these functions: abs ceil floor round(x,d) trunc sign sqrt pow exp log log10 log2 sin cos tan asin acos atan atan2 hypot deg rad clamp lerp len sum average median min max map(arr,expr) filter(arr,expr) range(a,b,step) sort reverse slice join concat contains first last upper lower trim replace padStart padEnd formatNumber(v,d) hsl(h,s,l) toNumber if(c,a,b) coalesce, plus the constants pi and e. map and filter expose the current element and index as item and index. Expressions are interpreted in a sandbox with fixed budgets (no JS, no network, no unbounded loops), so never try to call methods or write statements. compoundSeries, compoundFinal, sum, average, min, max, subtract, clamp and round stay available for compound interest.'

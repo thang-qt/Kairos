@@ -43,7 +43,7 @@ func (service *ProviderService) GetPreferences(
 		return UserPreferences{}, fmt.Errorf("load user preferences: %w", err)
 	}
 	preferences.GenUIConfigured = genUIEnabled.Valid
-	preferences.GenUIEnabled = !genUIEnabled.Valid || genUIEnabled.Bool
+	preferences.GenUIEnabled = genUIEnabled.Valid && genUIEnabled.Bool
 	preferences.DefaultModelID = nullStringValue(defaultModel)
 	preferences.TitleGenerationModelID = nullStringValue(titleGenerationModelID)
 	if service.system == nil {

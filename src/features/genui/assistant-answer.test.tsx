@@ -31,17 +31,14 @@ function textPart(text: string): MessageContent {
 }
 
 const specFence = [
-  '```spec',
-  '{"op":"add","path":"/root","value":"root"}',
-  '{"op":"add","path":"/elements/root","value":{"type":"Card","props":{"title":"Generated card"},"children":["t"]}}',
-  '{"op":"add","path":"/elements/t","value":{"type":"Text","props":{"content":"Interactive body"},"children":[]}}',
+  '```genui',
+  '<Interface><Card title="Generated card"><Text content="Interactive body"/></Card></Interface>',
   '```',
 ].join('\n')
 
 const secondSpecFence = [
-  '```spec',
-  '{"op":"add","path":"/root","value":"meter"}',
-  '{"op":"add","path":"/elements/meter","value":{"type":"Metric","props":{"label":"Second block","value":"42%"},"children":[]}}',
+  '```genui',
+  '<Interface><Metric label="Second block" value="42%"/></Interface>',
   '```',
 ].join('\n')
 
@@ -145,9 +142,8 @@ describe('AssistantAnswer', function () {
   it('renders a partial spec while the stream is still open', async function () {
     const partial = [
       'Working on it...',
-      '```spec',
-      '{"op":"add","path":"/root","value":"root"}',
-      '{"op":"add","path":"/elements/root","value":{"type":"Card","props":{"title":"Streaming card"},"children":[]}}',
+      '```genui',
+      '<Interface><Card title="Streaming card"/>',
       '',
     ].join('\n')
     const parts = [textPart(partial)]
@@ -208,6 +204,7 @@ describe('AssistantAnswer', function () {
       const partial = fixture.slice(0, -1).join('\n') + '\n'
       const view = render(
         <AssistantAnswer
+          legacyPatchForEvaluation
           parts={[textPart(partial)]}
           answerIndexes={indexes}
           streaming
@@ -220,6 +217,7 @@ describe('AssistantAnswer', function () {
       ).toBeNull()
       view.rerender(
         <AssistantAnswer
+          legacyPatchForEvaluation
           parts={[textPart(fixture.join('\n'))]}
           answerIndexes={indexes}
           streaming={false}
@@ -246,6 +244,7 @@ describe('AssistantAnswer', function () {
   it('shows explicit unavailable values for the recorded GB/GiB expression stored as raw state', async function () {
     const view = render(
       <AssistantAnswer
+        legacyPatchForEvaluation
         parts={[textPart(recordedGenUIRegressions.converter.join('\n'))]}
         answerIndexes={new Set([0])}
         streaming={false}
@@ -268,6 +267,7 @@ describe('AssistantAnswer', function () {
   it('does not inherit seeded state from the first recorded revenue block', async function () {
     const view = render(
       <AssistantAnswer
+        legacyPatchForEvaluation
         parts={[textPart(recordedGenUIRegressions.revenue.join('\n'))]}
         answerIndexes={new Set([0])}
         streaming={false}

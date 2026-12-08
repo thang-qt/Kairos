@@ -54,6 +54,7 @@ type Config struct {
 	MaxToolCalls                  int
 	GenUIEnabled                  bool
 	GenUIPromptMode               string
+	ChatSkillsEnabled             bool
 }
 
 func LoadConfig() (Config, error) {
@@ -108,11 +109,12 @@ func LoadConfig() (Config, error) {
 		ProviderEncryptionSecretKey:   strings.TrimSpace(os.Getenv("PROVIDER_SECRET_KEY")),
 		MaxToolCalls:                  maxToolCalls,
 		GenUIEnabled:                  getEnvBool("GENUI_ENABLED", true),
-		GenUIPromptMode:               getEnv("GENUI_PROMPT_MODE", genUIPromptFull),
+		GenUIPromptMode:               getEnv("GENUI_PROMPT_MODE", genUIPromptCompact),
+		ChatSkillsEnabled:             getEnvBool("CHAT_SKILLS_ENABLED", false),
 	}
 
-	if config.GenUIPromptMode != genUIPromptFull && config.GenUIPromptMode != genUIPromptSkills && config.GenUIPromptMode != genUIPromptCompact {
-		return Config{}, errors.New("GENUI_PROMPT_MODE must be full, skills, or compact")
+	if config.GenUIPromptMode != genUIPromptSkills && config.GenUIPromptMode != genUIPromptCompact {
+		return Config{}, errors.New("GENUI_PROMPT_MODE must be compact or skills")
 	}
 	if config.CookieName == "" {
 		return Config{}, errors.New("SESSION_COOKIE_NAME must not be empty")

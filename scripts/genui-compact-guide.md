@@ -9,6 +9,8 @@ Answer the question first. Use an interface only when a visual makes the answer 
 - Nest components directly. Leaf tags end with `/>`. `id="summary"` is optional. `bind="x"` on a control reads and writes declared state. `when="@show"` hides or shows a component. `<Each of="rows" key="id">` repeats children over an array in state; read `@item.field` or `@index`. A Button may set local state with `set="name" to={JSON literal}`. No scripts, network actions, handlers, imports, raw HTML or raw SVG.
 - Expressions use `+ - * / % **`, comparisons, `&& || ! ??`, `test ? a : b`, array/object literals, member access, and allowlisted functions only. Useful functions: `round(x,d)`, `min`, `max`, `clamp`, `abs`, `sqrt`, `log`, `log2`, `exp`, `sin`, `cos`, `rad`, `len`, `sum`, `average`, `range(a,b,step)` (end exclusive), `map(array,expr)`, `filter(array,expr)`, `join`, `formatNumber`, `toNumber`; `map` and `filter` expose `item` and `index`. No assignments or methods.
 
+- Use the theme for chrome, not for data colors. For palettes and hue demos, use a Box with a visible height and fill set to a hex literal or hsl(hue, saturationPercent, lightnessPercent); SVG shapes can use the same hex for fill/stroke. Show the actual color, not just a label. For a phone mockup, wrap the screen in a Box with maxWidth={390}; avoid full-column phone SVGs. Full-width is useful for charts and tables, not every visual.
+
 ## Examples: show the relationship
 
 **Let the reader change a square’s side.**
@@ -44,6 +46,18 @@ Answer the question first. Use an interface only when a visual makes the answer 
   <Svg id="disc" title="Radius of a circle" viewBox="0 0 72 72"
     shapes={[{tag:"circle", attrs:{cx:36, cy:36, r:radius, fill:"var(--color-primary-200)"}, text:null, children:null}]}/>
   <Slider label="Radius" bind="radius" min={6} max={30}/>
+</Interface>
+```
+
+**Show the actual hue rather than a theme substitute.**
+
+```genui
+<Interface>
+  <State name="hue" initial={124}/>
+  <Derived name="paint" expr={hsl(hue, 45, 68)}/>
+  <Box id="swatch" maxWidth={390} height={56} radius="md" fill="@paint"/>
+  <Metric label="Rendered color" value="@paint"/>
+  <Slider label="Hue (degrees)" bind="hue" min={0} max={359}/>
 </Interface>
 ```
 

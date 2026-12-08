@@ -174,6 +174,9 @@ function render(streaming: boolean) {
         answerIndexes={answerIndexes}
         streaming={streaming}
         blockRemoteImages
+        legacyPatchForEvaluation={
+          !new URLSearchParams(location.search).has('live')
+        }
       />,
     )
   })

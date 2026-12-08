@@ -74,8 +74,6 @@ func (service *AgentRuntime) executeGeneration(
 		switch service.genUIPromptMode {
 		case genUIPromptSkills:
 			effectiveSystemPrompt, skillsEnabled = appendGenUISkillsPrompt(effectiveSystemPrompt)
-		case genUIPromptCompact:
-			effectiveSystemPrompt = appendGenUISection(effectiveSystemPrompt, genUICompactPrompt)
 		default:
 			effectiveSystemPrompt = appendGenUIPrompt(effectiveSystemPrompt)
 		}
@@ -114,8 +112,13 @@ func (service *AgentRuntime) executeGeneration(
 	if registry, ok := toolRuntime.(interface{ Definitions() []ProviderTool }); ok {
 		tools = append(tools, registry.Definitions()...)
 	}
+	var skills []builtinSkill
+	skills = append(skills, service.chatSkills...)
 	if skillsEnabled {
-		runtime := newSkillRuntime(toolRuntime, genUISkills)
+		skills = append(skills, genUISkills...)
+	}
+	if len(skills) > 0 {
+		runtime := newSkillRuntime(toolRuntime, skills)
 		tools = append(tools, runtime.definition())
 		toolRuntime = runtime
 	}

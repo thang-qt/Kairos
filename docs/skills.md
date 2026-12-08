@@ -3,15 +3,15 @@
 A Kairos skill is an optional, bounded block of application-owned instructions. It is not a tool that executes code. The first two skills cover GenUI composition and interaction.
 
 ```sh
-# Opt-in experiment; leave unset for the existing single-prompt baseline.
+# Opt-in experiment; leave unset for the default single-prompt compact guide.
 GENUI_PROMPT_MODE=skills
 ```
 
-Set this in the backend environment and restart. The default mode is `full`. Skills mode applies only when GenUI is enabled both server-side and for the signed-in user. Use a model/provider connection that accepts function tools.
+Set this in the backend environment and restart. The default mode is `compact`. Skills mode applies only when GenUI is enabled both server-side and for the signed-in user. Use a model/provider connection that accepts function tools.
 
 ## How disclosure works
 
-1. The first generation request carries a short GenUI contract, the generated component/action references, and the `load_skill` function definition. The contract and catalog are enough for prose and simple visuals.
+1. The first generation request carries a short compact GenUI grammar, the generated component reference, and the `load_skill` function definition. The contract and catalog are enough for prose and simple visuals.
 2. The model can request an advertised ID before building more involved UI. Kairos supplies the guide in the next provider round, using the same ordinary tool loop as existing functions. This extra round can increase first-UI latency; compare it against any token savings before changing the default.
 3. Each guide body can load once per run. The persisted tool result stores only a short receipt, so subsequent turns do not inherit the full playbook. The provider can reload it in a later run.
 

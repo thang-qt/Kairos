@@ -201,7 +201,7 @@ Live runs are for humans with credentials and are refused when `CI` is set.
 ## Keeping the parser replica honest
 
 `lib/spec-parser.mjs` mirrors `src/features/genui/split-spec-text.ts`:
-the same fence opener (a complete line equal to ` `spec ``), closer (`trimmed === '``'`),
+the same fence opener in legacy evaluation mode (a complete line equal to ` `spec ``), closer (`trimmed === '``'`),
 `/root|/elements|/state` path restriction, forbidden prototype segments, allowed
 ops (`add remove replace move copy test`), 64 KiB patch cap, 4000 patches,
 400 elements, depth 24, 5000 expanded work units including nested repeats and named slots, 1000 items per repeat, and 12 blocks —

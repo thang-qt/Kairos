@@ -6,4 +6,4 @@ Pick one visual job: compare, show a trend, or explain structure. Give the stron
 - Dashboard: organize one dominant chart with explicit axes and units, a concise headline metric, and a subdued footnote with scope or data provenance. A second chart needs a genuinely different question. Use restrained semantic tones and distinguish categories by labels, not color alone.
 - Diagram: use an Svg viewBox with generous margins, align nodes to an intentional grid, and label meaningful transitions. Keep legends and caveats in text outside the drawing so they stay readable at mobile widths. All shapes use declarative tag/attrs/text; no raw SVG markup.
 
-Walk the tree before closing the fence. Every child ID must exist. Keep prose and the chart's job distinct.
+Check your nesting before closing the Interface. Keep prose and the chart's job distinct.

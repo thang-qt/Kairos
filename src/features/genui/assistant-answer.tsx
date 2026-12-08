@@ -68,6 +68,8 @@ export type AssistantAnswerProps = {
   answerIndexes: Set<number>
   streaming: boolean
   blockRemoteImages?: boolean
+  /** Enable the retired JSON Patch format only in evaluation fixtures. */
+  legacyPatchForEvaluation?: boolean
 }
 
 /**
@@ -84,6 +86,7 @@ export function AssistantAnswer({
   answerIndexes,
   streaming,
   blockRemoteImages = false,
+  legacyPatchForEvaluation = false,
 }: AssistantAnswerProps) {
   // Effective flag = server capability (GENUI_ENABLED) AND the user's
   // settings toggle. When off, spec fences are still stripped so the answer
@@ -111,9 +114,12 @@ export function AssistantAnswer({
   // One splitter per answer instance: it remembers the text it already parsed,
   // so a streaming message only processes newly appended lines and finished
   // blocks keep their identity.
-  const splitter = useMemo(function createSplitter() {
-    return createSpecSplitter()
-  }, [])
+  const splitter = useMemo(
+    function createSplitter() {
+      return createSpecSplitter({ legacyPatch: legacyPatchForEvaluation })
+    },
+    [legacyPatchForEvaluation],
+  )
 
   const split = splitter.split(answerTexts, !streaming)
 

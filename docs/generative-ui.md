@@ -12,26 +12,25 @@ trusted, allowlisted React component registry.
 User prompt
 → Go backend (system prompt includes the component catalog, inline mode)
 → provider streams plain text deltas (existing event stream, unchanged)
-→ model interleaves prose with ```spec fenced JSONL patch lines
+→ model interleaves prose with ```genui fenced compact declarative interfaces
 → frontend splits text/spec incrementally (createSpecSplitter)
-→ each fence becomes its own block, applying its own patches (applySpecPatch)
+→ the incremental compiler builds a separate json-render spec per fence
 → one <Renderer> per block, each with isolated reactive state
 
 ````
 
-- The wire format is json-render's _inline mode_: prose plus ` ```spec `
-  blocks containing one RFC 6902 JSON patch per line. No protocol changes were
-  needed — specs ride inside the existing assistant text parts, so they
-  persist with the conversation and reload reconstructs the interface.
+- The only live authoring format is compact GenUI. Specs travel inside the
+  existing assistant text parts alongside Markdown. The old JSON Patch prompt
+  and reader remain available only in evaluation, not in normal chat.
 - **An answer can contain several independent interfaces.** Every fence is a
   self-contained tree with its own `root`, `elements` and `state`, rendered at
-  its own position; patches never carry from one fence into another. Each block
+  its own position; state never carries from one fence into another. Each block
   keeps a stable identity, so controls the reader already moved keep their state
   while later blocks stream in.
 - Parsing is incremental: the splitter remembers the text it already consumed
   and finished blocks are reused by reference, so a long answer costs nothing
-  extra per render. Within a fence, a patch line is applied as soon as it parses
-  — a half-written line is never shown, so raw JSON never flashes.
+  extra per render. Within a fence, a complete tag can render as soon as it parses
+  — a half-written tag is never shown as text.
 - Interactivity is local: `$state` / `$bindState` bindings update charts and
   computed values in place without another inference. Actions (`send_message`,
   `open_link`, `copy_text`, plus built-ins like `setState`) are handled by
@@ -61,13 +60,13 @@ User prompt
 - `GENUI_ENABLED` (default `true`) — server-side kill switch: appends the
   GenUI instructions when the account has enabled them, and exposes `capabilities.genui.enabled`
   to the frontend.
-- Settings → Chat defaults → "Interactive responses" (`genuiEnabled`, default on)
+- Settings → Chat defaults → "Interactive responses" (`genuiEnabled`, default off)
   is stored in account preferences. If either flag is off, the server omits
   GenUI guidance and removes new spec fences from streamed and persisted text.
   The client also hides previously stored GenUI blocks.
 - `GENUI_PROMPT_MODE=skills` keeps the catalog and format contract on hand and
   lets the model request a built-in composition or interaction guide.
-  The default is `full`. See [built-in skills](skills.md).
+  The default is `compact`. See [built-in skills](skills.md).
 
 ## Layout controls
 
