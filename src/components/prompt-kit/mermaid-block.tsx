@@ -183,12 +183,13 @@ function MermaidBlock({ source }: { source: string }) {
       <div
         aria-label="Mermaid diagram controls"
         role="group"
-        className="absolute end-2 top-2 z-10 flex items-center rounded-lg border border-primary-200 bg-primary-50 p-0.5 shadow-sm"
+        className="absolute end-2 top-2 z-10 flex items-center gap-0.5"
       >
         <Button
           aria-label="Copy Mermaid source"
           title={copyStatus === 'copied' ? 'Copied' : 'Copy Mermaid source'}
           variant="ghost"
+          className="text-primary-600 hover:bg-transparent hover:text-primary-950"
           size="icon-sm"
           onClick={copySource}
         >
@@ -204,6 +205,7 @@ function MermaidBlock({ source }: { source: string }) {
           aria-pressed={showSource}
           title={showSource ? 'Show diagram' : 'Show Mermaid source'}
           variant="ghost"
+          className="text-primary-600 hover:bg-transparent hover:text-primary-950"
           size="icon-sm"
           onClick={toggleSource}
         >

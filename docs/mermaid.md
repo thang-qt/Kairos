@@ -1,7 +1,7 @@
 # Mermaid diagrams in chat
 
 Kairos draws completed `mermaid` code fences with [Pele](https://pele.run/).
-Streaming, invalid, unsupported, or over-limit diagrams stay as copyable code.
+A diagram renders as soon as its closing fence arrives, even while the reply continues streaming. Incomplete, invalid, unsupported, or over-limit diagrams stay as copyable code.
 Use the floating controls at the top right to copy the Mermaid source or switch between the diagram and code. The chat system prompt tells the model to use Mermaid when a static diagram helps.
 
 Pele runs in a bounded worker, not in the main chat thread. Kairos disables
