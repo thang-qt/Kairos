@@ -383,3 +383,8 @@ runner maps that prefix to the provider delta that delivered it. Paint may
 lag ingestion or follow the end of the fast stream, so this can overestimate
 the earliest sufficient prefix. It is not actual provider-to-browser paint
 latency. Browser reports produced before this field report a missing value.
+
+Run `browser.mjs --smoke-only --oracle-regressions` for the focused alternate
+design fixtures: savings numeric inputs and storage range slider with radio
+units, plus corresponding intentionally incorrect calculations. All expected
+outputs are checked by independent browser oracles at desktop and mobile widths.

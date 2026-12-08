@@ -17,6 +17,7 @@ import {
   afterText,
   beforeText,
   interactivePrefix,
+  oracleRegressionCases,
   streamedState,
   timingStages,
 } from './browser/smoke.mjs'
@@ -144,9 +145,15 @@ async function openPage(browser, url, profile) {
   return { context, page, errors }
 }
 
-async function replay(page, chunks, finish = true, waitUntilMs) {
+async function replay(
+  page,
+  chunks,
+  finish = true,
+  waitUntilMs,
+  streamParts = false,
+) {
   await page.evaluate(
-    async ({ chunks, finish, waitUntilMs }) => {
+    async ({ chunks, finish, waitUntilMs, streamParts }) => {
       window.genuiEval.start()
       const start = performance.now()
       let previous = start
@@ -155,9 +162,14 @@ async function replay(page, chunks, finish = true, waitUntilMs) {
         if (remaining > 0)
           await new Promise((resolve) => setTimeout(resolve, remaining))
       }
-      for (const chunk of chunks) {
+      for (const [index, chunk] of chunks.entries()) {
         if (typeof chunk !== 'string') await waitUntil(chunk.at)
-        window.genuiEval.push(typeof chunk === 'string' ? chunk : chunk.text)
+        // Mix token appends with new provider metadata/content parts. Part
+        // boundaries aren't logical line or Markdown boundaries.
+        window.genuiEval.push(
+          typeof chunk === 'string' ? chunk : chunk.text,
+          streamParts && index % 7 === 3,
+        )
         // Simulate streaming without hundreds of cross-process round trips.
         if (performance.now() - previous > 6) {
           await new Promise((resolve) => setTimeout(resolve, 0))
@@ -167,7 +179,7 @@ async function replay(page, chunks, finish = true, waitUntilMs) {
       if (Number.isFinite(waitUntilMs)) await waitUntil(waitUntilMs)
       if (finish) window.genuiEval.finish()
     },
-    { chunks, finish, waitUntilMs },
+    { chunks, finish, waitUntilMs, streamParts },
   )
 }
 
@@ -426,6 +438,7 @@ async function assessRecording(browser, url, profile, candidate, blindId) {
         replayPlan.chunks,
         true,
         replayPlan.kind === 'recorded' ? candidate.latencyMs?.total : undefined,
+        replayPlan.kind === 'random',
       )
       const image = `${blindId}-${profile.name}.png`
       const result = await namedSnapshot(
@@ -483,10 +496,34 @@ async function assessRecording(browser, url, profile, candidate, blindId) {
   }
 }
 
+async function oracleRegressionSmoke(browser, url, profile) {
+  const report = []
+  for (const candidate of oracleRegressionCases) {
+    const { context, page, errors } = await openPage(browser, url, profile)
+    try {
+      await replay(page, split(candidate.text, 'random'), true)
+      await namedSnapshot(page)
+      const audit = await assessBehavior(page, candidate)
+      const failed = audit.checks.filter((check) => !check.pass)
+      assert.deepEqual(
+        failed.map((check) => check.name),
+        candidate.expectedFailures ?? [],
+        `${candidate.name}: ${JSON.stringify(failed)}`,
+      )
+      assert.equal(audit.pass, !candidate.expectedFailures?.length)
+      assert.deepEqual(errors, [])
+      report.push({ name: candidate.name, behavior: audit.pass })
+    } finally {
+      await context.close()
+    }
+  }
+  return report
+}
+
 async function main() {
   if (flags.help) {
     console.log(
-      'Usage: node scripts/genui-eval/browser.mjs [recording-directory ...] [--out directory] [--only id,id] [--smoke-only] [--recorded-timing] [--require-behavior]',
+      'Usage: node scripts/genui-eval/browser.mjs [recording-directory ...] [--out directory] [--only id,id] [--smoke-only] [--oracle-regressions] [--recorded-timing] [--require-behavior]',
     )
     return
   }
@@ -513,6 +550,15 @@ async function main() {
       smokeResults[profile.name] = {
         ...(await smoke(browser, url, profile)),
         milestoneTransitions: await timingSmoke(browser, url, profile),
+        ...(flags['oracle-regressions']
+          ? {
+              oracleRegressions: await oracleRegressionSmoke(
+                browser,
+                url,
+                profile,
+              ),
+            }
+          : {}),
       }
     }
     const randomized = cases

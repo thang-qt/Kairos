@@ -2,8 +2,10 @@ package server
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestGenUICatalogPromptIsEmbedded(t *testing.T) {
@@ -265,5 +267,62 @@ func TestDisabledGenUIStripsMarkersSplitAcrossProviderItems(t *testing.T) {
 	got = withoutGenUISegments(markdown, true)
 	if len(got) != 2 || got[0] != markdown[0] || got[1] != markdown[1] {
 		t.Fatalf("changed nested Markdown sample: %+v", got)
+	}
+}
+
+func TestDisabledGenUIProviderPartMetadataAndLogicalLineParity(t *testing.T) {
+	const markdown = "First.\n````markdown\n```genui\nordinary Markdown\n```\n````\n"
+	const fakeFence = "```genui-example\n```spec\nordinary fenced sample\n```\n"
+	const hiddenCompact = "\uFEFF```genui \r\n<Interface/>\n```suffix\nnot visible\n```\r\n"
+	const middle = "Middle.\n"
+	const hiddenBaseline = "```spec\nnot visible\n```\n"
+	const after = "Last."
+	full := markdown + fakeFence + hiddenCompact + middle + hiddenBaseline + after
+	want := markdown + fakeFence + middle + after
+
+	join := func(segments []ProviderTextSegment) string {
+		var text strings.Builder
+		for _, segment := range segments {
+			text.WriteString(segment.Text)
+		}
+		return text.String()
+	}
+	for cut := 0; cut <= len(full); cut++ {
+		input := []ProviderTextSegment{
+			{Text: full[:cut], Phase: "commentary", ItemID: "left"},
+			{Phase: "final_answer", ItemID: "empty"},
+			{Text: full[cut:], Phase: "final_answer", ItemID: "right"},
+		}
+		got := withoutGenUISegments(input, true)
+		if join(got) != want {
+			t.Fatalf("partition at %d changed visible text: %+v", cut, got)
+		}
+	}
+	input := make([]ProviderTextSegment, 0, len(full)*2)
+	compactStart := len(markdown + fakeFence)
+	baselineStart := compactStart + len(hiddenCompact+middle)
+	for pos := 0; pos < len(full); pos++ {
+		input = append(input, ProviderTextSegment{},
+			ProviderTextSegment{Text: full[pos : pos+1], Phase: "final_answer", ItemID: strconv.Itoa(pos)})
+		visible := join(withoutGenUISegments(input, false))
+		if utf8.ValidString(full[:pos+1]) && !strings.HasPrefix(want, visible) {
+			t.Fatalf("checkpoint at %d exposed marker bytes or changed prose: %q", pos, visible)
+		}
+	}
+	expected := make([]ProviderTextSegment, 0, len(want))
+	for pos := 0; pos < len(full); pos++ {
+		if (pos < compactStart || pos >= compactStart+len(hiddenCompact)) &&
+			(pos < baselineStart || pos >= baselineStart+len(hiddenBaseline)) {
+			expected = append(expected, input[2*pos+1])
+		}
+	}
+	got := withoutGenUISegments(input, true)
+	if len(got) != len(expected) {
+		t.Fatalf("per-byte partition retained %d segments; expected %d", len(got), len(expected))
+	}
+	for i := range got {
+		if got[i] != expected[i] {
+			t.Fatalf("source metadata changed at survivor %d: got %+v, want %+v", i, got[i], expected[i])
+		}
 	}
 }

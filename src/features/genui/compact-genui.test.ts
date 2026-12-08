@@ -1,8 +1,9 @@
 import { resolvePropValue } from '@json-render/core'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createCompactGenUICompiler } from './compact-genui.ts'
 import {
-  genuiComputedFunctions,
+  isGenUIAggregateBudgetFailure,
+  isGenUIExpressionFailure,
   genuiFunctionsForGraph,
 } from './genui-functions.ts'
 import { validateCompletedGenUISpec } from './genui-validation.ts'
@@ -91,8 +92,8 @@ describe('compact GenUI compiler', () => {
     const functions = genuiFunctionsForGraph(
       compiled.spec.compactDerived,
       () => state,
+      { maxCalls: 4 },
     )
-    const expr = vi.spyOn(genuiComputedFunctions, 'expr')
     function readValues(): Array<unknown> {
       return Object.values(compiled.spec.elements)
         .slice(1)
@@ -100,30 +101,98 @@ describe('compact GenUI compiler', () => {
           resolvePropValue(el.props.value, { functions, stateModel: state }),
         )
     }
-    try {
-      expect(readValues()).toEqual(Array(70).fill(53))
-      expect(readValues()).toEqual(Array(70).fill(53))
-      expect(expr).toHaveBeenCalledTimes(4)
-      state = { length: 8 }
-      expect(readValues()).toEqual(Array(70).fill(131))
-      expect(expr).toHaveBeenCalledTimes(8)
-      const otherState = { length: 2 }
-      const otherFunctions = genuiFunctionsForGraph(
-        compiled.spec.compactDerived,
-        () => otherState,
-      )
-      expect(
-        resolvePropValue(compiled.spec.elements['auto-1']!.props.value, {
-          stateModel: otherState,
-          functions: otherFunctions,
-        }),
-      ).toBe(11)
-      expect(genuiFunctionsForGraph(undefined, () => state)).not.toHaveProperty(
-        'compactDerived',
-      )
-    } finally {
-      expr.mockRestore()
+    expect(readValues()).toEqual(Array(70).fill(53))
+    expect(readValues()).toEqual(Array(70).fill(53))
+    expect(
+      isGenUIAggregateBudgetFailure(functions.expr!({ source: '1' })),
+    ).toBe(true)
+    state = { length: 8 }
+    expect(readValues()).toEqual(Array(70).fill(131))
+    const otherState = { length: 2 }
+    const otherFunctions = genuiFunctionsForGraph(
+      compiled.spec.compactDerived,
+      () => otherState,
+    )
+    expect(
+      resolvePropValue(compiled.spec.elements['auto-1']!.props.value, {
+        stateModel: otherState,
+        functions: otherFunctions,
+      }),
+    ).toBe(11)
+    expect(genuiFunctionsForGraph(undefined, () => state)).not.toHaveProperty(
+      'compactDerived',
+    )
+  })
+
+  it('does not evaluate missing or invalid derived values in an unused branch', () => {
+    const compiled = compile(`<Interface>
+      <State name="enabled" initial={false}/>
+      <State name="denominator" initial={0}/>
+      <Derived name="quotient" expr={10 / denominator}/>
+      <Derived name="guarded" expr={enabled ? quotient : 30}/>
+      <Metric id="nested" label="Nested" value="@guarded"/>
+      <Metric id="inline" label="Inline" value={enabled ? quotient : 40}/>
+    </Interface>`)
+    expect(compiled.diagnostics).toEqual([])
+    expect(validateCompletedGenUISpec(compiled.spec)).toEqual([])
+    let state: Record<string, unknown> = { enabled: false }
+    const functions = genuiFunctionsForGraph(
+      compiled.spec.compactDerived,
+      () => state,
+    )
+    function read(id: string) {
+      return resolvePropValue(compiled.spec.elements[id]!.props.value, {
+        stateModel: state,
+        functions,
+      })
     }
+    expect(read('id-nested')).toBe(30)
+    expect(read('id-inline')).toBe(40)
+    state = { enabled: true }
+    for (const id of ['id-nested', 'id-inline'])
+      expect(read(id)).toMatchObject({ diagnostic: { code: 'missing_state' } })
+    state = { enabled: true, denominator: 0 }
+    for (const id of ['id-nested', 'id-inline'])
+      expect(read(id)).toMatchObject({
+        diagnostic: { code: 'invalid_argument' },
+      })
+    state = { enabled: true, denominator: 2 }
+    expect(read('id-nested')).toBe(5)
+    expect(read('id-inline')).toBe(5)
+  })
+
+  it('charges shared work for actual inline repeat and named computations, not duplicate reads', () => {
+    const compiled = compile(`<Interface>
+      <State name="rows" initial={[{"x":1},{"x":2}]}/>
+      <Derived name="base" expr={sum(range(0, 100))}/>
+      <Each of="rows">
+        <Metric id="work" label="Repeat" value={sum(range(0, 50)) + item.x}/>
+      </Each>
+      <Metric id="base" label="Base" value="@base"/>
+    </Interface>`)
+    const state = compiled.spec.state!
+    const functions = genuiFunctionsForGraph(
+      compiled.spec.compactDerived,
+      () => state,
+      { maxWork: 460 },
+    )
+    const base = compiled.spec.elements['id-base']!.props.value
+    const inline = compiled.spec.elements['id-work']!.props.value
+    const row = (state.rows as Array<{ x: number }>)[0]!
+    expect(resolvePropValue(base, { stateModel: state, functions })).toBe(4950)
+    for (let count = 0; count < 100; count += 1)
+      expect(resolvePropValue(base, { stateModel: state, functions })).toBe(
+        4950,
+      )
+    const denied = resolvePropValue(inline, {
+      stateModel: state,
+      functions,
+      repeatItem: row,
+      repeatIndex: 0,
+    })
+    expect(isGenUIExpressionFailure(denied)).toBe(true)
+    expect(isGenUIAggregateBudgetFailure(denied)).toBe(true)
+    expect(resolvePropValue(base, { stateModel: state, functions })).toBe(4950)
   })
 
   it('supports chart and SVG data, and repeat item scopes', () => {

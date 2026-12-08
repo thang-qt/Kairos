@@ -111,3 +111,51 @@ export const timingStages = {
     close,
   ),
 }
+
+const compactFence = (text) => ['```genui', text, '```'].join('\n')
+const monthlySavings =
+  '<Interface>' +
+  '<State name="goal" initial={"30000"}/><State name="years" initial={"4"}/>' +
+  '<TextInput label="Savings goal" type="number" bind="goal"/>' +
+  '<TextInput label="Years" type="number" bind="years"/>' +
+  '<Metric label="Save each month" value={round(toNumber(goal) * (0.035 / 12) / ((1 + 0.035 / 12) ** (12 * toNumber(years)) - 1), 2)}/>' +
+  '</Interface>'
+const storageRadio =
+  '<Interface>' +
+  '<State name="amount" initial={25}/><State name="units" initial={"GB"}/>' +
+  '<Slider label="Size" bind="amount" min={1} max={1000} step={1}/>' +
+  '<RadioGroup label="Input unit" bind="units" options={[{"label":"GB (decimal)","value":"GB"},{"label":"GiB (binary)","value":"GiB"}]}/>' +
+  '<Metric label="GB (decimal)" value={round(units === "GB" ? amount : amount * 2 ** 30 / 10 ** 9, 4)}/>' +
+  '<Metric label="GiB (binary)" value={round(units === "GiB" ? amount : amount * 10 ** 9 / 2 ** 30, 4)}/>' +
+  '</Interface>'
+
+export const oracleRegressionCases = [
+  {
+    id: 'calc-savings-goal',
+    text: compactFence(monthlySavings),
+    name: 'savings numeric fields and equivalent monthly label',
+  },
+  {
+    id: 'calc-savings-goal',
+    text: compactFence(monthlySavings.replace(' / ((1 + ', ' * 1.05 / ((1 + ')),
+    name: 'savings wrong calculation is not accepted',
+    expectedFailures: [
+      'initial: required end-of-month deposit',
+      'after target edit: required end-of-month deposit',
+      'after deadline edit: required end-of-month deposit',
+    ],
+  },
+  {
+    id: 'conv-data-sizes',
+    text: compactFence(storageRadio),
+    name: 'storage slider and radio units',
+  },
+  {
+    id: 'conv-data-sizes',
+    text: compactFence(
+      storageRadio.replace('amount * 2 ** 30 / 10 ** 9', 'amount'),
+    ),
+    name: 'storage wrong reverse conversion is not accepted',
+    expectedFailures: ['switching the unit updates GB'],
+  },
+]

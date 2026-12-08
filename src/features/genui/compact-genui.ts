@@ -43,7 +43,10 @@ type Tag = {
 }
 type Frame = { name: string; key: string; slot?: string; repeat: boolean }
 type Ref = { $state: string } | { $item: string } | { $index: true }
-type Computed = { $computed: 'expr'; args: Record<string, unknown> }
+type Computed = {
+  $computed: typeof COMPACT_DERIVED_FUNCTION
+  args: Record<string, unknown>
+}
 type Definition = { text: string; line: number }
 
 export type CompactGenUICompiler = {
@@ -250,7 +253,6 @@ export function createCompactGenUICompiler(): CompactGenUICompiler {
   function compileDerivedGraph(): void {
     if (derivedCompiled) return
     derivedCompiled = true
-    if (!defined.size) return
     const graph: Record<string, DerivedNode> = Object.create(null)
     const visited = new Map<string, number>()
     const rejected = new Set<string>()
@@ -349,11 +351,13 @@ export function createCompactGenUICompiler(): CompactGenUICompiler {
     for (const name of parsed.names) {
       if (forbidden.has(name) || name === 'source')
         throw new Error('This expression name is reserved.')
-      args[name] = defined.has(name)
-        ? derivedReference(name)
-        : ref(name, repeat)
+      if (defined.has(name)) continue
+      // State is read on demand by the interpreter. Only repeat bindings
+      // need the renderer's active item/index context in the wire descriptor.
+      const reference = ref(name, repeat)
+      if (!('$state' in reference)) args[name] = reference
     }
-    return { $computed: 'expr', args }
+    return { $computed: COMPACT_DERIVED_FUNCTION, args }
   }
 
   function property(

@@ -74,8 +74,8 @@ export type AssistantAnswerProps = {
  * Renders an assistant answer: Markdown text with any ```spec fenced GenUI
  * blocks rendered inline as live, interactive components.
  *
- * When no spec is present the output is identical to plain per-part Markdown
- * rendering. When a spec is present, prose and the generated UI are interleaved
+ * Without GenUI the logical answer is ordinary Markdown. When a spec is
+ * present, prose and the generated UI are interleaved
  * in document order. Each block keeps its own state as patches stream in.
  * Completed blocks can show a diagnostic without hiding their valid content.
  */
@@ -117,29 +117,22 @@ export function AssistantAnswer({
 
   const split = splitter.split(answerTexts, !streaming)
 
-  // Fast path: no GenUI involved — render each answer part as its own block,
-  // exactly like before GenUI existed.
+  // Provider parts are transport chunks, not Markdown document boundaries.
+  // Keep raw Markdown intact on the plain-answer path, including fenced code.
   if (!split.hasSpec) {
-    return (
-      <>
-        {answerIndexesSorted.map((index, position) => {
-          const part = parts[index]
-          if (!part || part.type !== 'text') return null
-          return (
-            <Message key={`${position}-text-1`}>
-              <MessageContent
-                markdown
-                blockRemoteImages={blockRemoteImages}
-                streaming={streaming}
-                className="text-primary-900 bg-transparent w-full"
-              >
-                {String(part.text ?? '')}
-              </MessageContent>
-            </Message>
-          )
-        })}
-      </>
-    )
+    const text = answerTexts.join('')
+    return text ? (
+      <Message key="0-text-1">
+        <MessageContent
+          markdown
+          blockRemoteImages={blockRemoteImages}
+          streaming={streaming}
+          className="text-primary-900 bg-transparent w-full"
+        >
+          {text}
+        </MessageContent>
+      </Message>
+    ) : null
   }
 
   // GenUI path: prose and every generated block in document order. Each block

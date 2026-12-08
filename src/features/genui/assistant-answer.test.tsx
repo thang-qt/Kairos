@@ -67,6 +67,26 @@ describe('AssistantAnswer', function () {
     view.unmount()
   })
 
+  it('preserves ordinary Markdown syntax split across provider text parts', async function () {
+    const view = render(
+      <AssistantAnswer
+        parts={[textPart('This is **ordi'), textPart('nary Markdown**.')]}
+        answerIndexes={new Set([0, 1])}
+        streaming={false}
+      />,
+    )
+    await waitFor(
+      function checkInlineMarkdown() {
+        expect(view.container.querySelector('strong')?.textContent).toBe(
+          'ordinary Markdown',
+        )
+      },
+      { timeout: 10000 },
+    )
+    expect(view.container.querySelector('[data-genui-root]')).toBeNull()
+    view.unmount()
+  }, 30000)
+
   it('renders each fence as its own independent block', async function () {
     const parts = [
       textPart(

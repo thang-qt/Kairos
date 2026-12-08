@@ -279,16 +279,12 @@ type BlockState = {
 }
 
 type Piece =
-  | { kind: 'text'; id: string; text: string }
-  | { kind: 'spec'; block: BlockState }
+  | { kind: 'text'; id: string; text: string; part: number }
+  | { kind: 'spec'; block: BlockState; part: number }
 
 type PartState = {
   /** Text already fed to this part, so appends can be processed incrementally. */
   text: string
-  buffer: string
-  pieces: Array<Piece>
-  /** Number of prose pieces created so far, used for stable React keys. */
-  textCount: number
 }
 
 type CompactMarker = {
@@ -304,6 +300,11 @@ function createCompactMarker(): CompactMarker {
 
 type SplitterState = {
   parts: Array<PartState | undefined>
+  pieces: Array<Piece>
+  /** Provider metadata changes don't end a Markdown line. */
+  line: string
+  linePart: number | null
+  lineOverflow: boolean
   /** Fence state is shared across parts: a fence may span content entries. */
   fence: 'spec' | 'genui' | null
   /** At compact line start, retain only a still-possible closing marker. */
@@ -313,6 +314,7 @@ type SplitterState = {
   current: BlockState | null
   loose: BlockState | null
   blockCount: number
+  textCount: number
   textBytes: number
   textOverflow: boolean
 }
@@ -537,28 +539,29 @@ function applyBlockPatch(
   block.published = null
 }
 
-function pushText(state: SplitterState, part: PartState, line: string): void {
+function pushText(state: SplitterState, part: number, line: string): void {
   state.textBytes += line.length + 1
   if (state.textBytes > MAX_TOTAL_TEXT_BYTES) {
     state.textOverflow = true
     return
   }
-  const last = part.pieces[part.pieces.length - 1]
-  if (last && last.kind === 'text') {
+  const last = state.pieces.at(-1)
+  if (last?.kind === 'text') {
     last.text += `${line}\n`
     return
   }
-  part.textCount += 1
-  part.pieces.push({
+  state.textCount += 1
+  state.pieces.push({
     kind: 'text',
-    id: `text-${part.textCount}`,
+    id: `text-${state.textCount}`,
     text: `${line}\n`,
+    part,
   })
 }
 
 function openBlock(
   state: SplitterState,
-  part: PartState,
+  part: number,
   format: 'spec' | 'genui',
 ): void {
   state.fence = format
@@ -570,15 +573,15 @@ function openBlock(
   }
   const block = createBlock(`block-${state.blockCount}`, format)
   state.current = block
-  part.pieces.push({ kind: 'spec', block })
+  state.pieces.push({ kind: 'spec', block, part })
 }
 
-function ensureLooseBlock(state: SplitterState, part: PartState): BlockState {
+function ensureLooseBlock(state: SplitterState, part: number): BlockState {
   if (state.loose) return state.loose
   state.blockCount += 1
   const block = createBlock(`block-${state.blockCount}`)
   state.loose = block
-  part.pieces.push({ kind: 'spec', block })
+  state.pieces.push({ kind: 'spec', block, part })
   return block
 }
 
@@ -658,16 +661,7 @@ function processCompact(
   }
 }
 
-function processLine(
-  state: SplitterState,
-  part: PartState,
-  line: string,
-  terminator: '' | '\n' | 'eof',
-): void {
-  if (state.fence === 'genui') {
-    processCompact(state, line, terminator)
-    return
-  }
+function processLine(state: SplitterState, part: number, line: string): void {
   const trimmed = line.trim()
   if (state.markdownFence) {
     const marker = /^(?:`{3,}|~{3,})$/.exec(trimmed)?.[0]
@@ -739,73 +733,118 @@ function isPendingSpecMarker(line: string): boolean {
 
 function assemble(state: SplitterState): SplitAssistantTextResult {
   const segments: Array<AssistantSegment> = []
-  let hasSpec = false
+  const tail = state.line
+  const pendingMarker =
+    !state.fence && !state.markdownFence && isPendingSpecMarker(tail)
+  let hasSpec = pendingMarker
   let overflow = false
-  for (let index = 0; index < state.parts.length; index += 1) {
-    const part = state.parts[index]
-    if (!part) continue
-    const tail = index === state.parts.length - 1 ? part.buffer : ''
-    const pendingMarker =
-      !state.fence && !state.markdownFence && isPendingSpecMarker(tail)
-    hasSpec ||= pendingMarker
-    const visibleTail =
-      !state.fence &&
-      !pendingMarker &&
-      (state.markdownFence || !/^\s*\{\s*(?:"op"|"path")/.test(tail)) &&
-      !state.textOverflow
-        ? tail.slice(0, MAX_TOTAL_TEXT_BYTES - state.textBytes)
-        : ''
-    const last = part.pieces.at(-1)
-    for (const piece of part.pieces) {
-      if (piece.kind === 'text') {
-        const text = (piece.text + (piece === last ? visibleTail : '')).replace(
-          /\n+$/,
-          '',
-        )
-        if (!text.trim()) continue
-        segments.push({ kind: 'text', id: piece.id, text, part: index })
-        continue
+  const visibleTail =
+    !state.fence &&
+    !pendingMarker &&
+    (state.markdownFence || !/^\s*\{\s*(?:"op"|"path")/.test(tail)) &&
+    !state.textOverflow
+      ? tail.slice(0, MAX_TOTAL_TEXT_BYTES - state.textBytes)
+      : ''
+  const last = state.pieces.at(-1)
+  for (const piece of state.pieces) {
+    if (piece.kind === 'text') {
+      const text = (piece.text + (piece === last ? visibleTail : '')).replace(
+        /\n+$/,
+        '',
+      )
+      if (text.trim()) {
+        segments.push({ kind: 'text', id: piece.id, text, part: piece.part })
       }
-      // Any fence makes this the GenUI rendering path, even before its first
-      // patch lands: that keeps raw patch lines out of the answer.
-      hasSpec = true
-      const blockState = piece.block
-      // A closed fence that never produced a usable tree (the model wrote
-      // prose or a code sample in a ```spec block) falls back to that text
-      // instead of vanishing.
-      if (
-        !blockState.overflow &&
-        blockState.closed &&
-        !blockState.attemptedSpec &&
-        isEmptySpec(blockState.spec) &&
-        blockState.raw.trim()
-      ) {
-        segments.push({
-          kind: 'text',
-          id: `${blockState.id}-raw`,
-          text: blockState.raw.replace(/\n+$/, ''),
-          part: index,
-        })
-        continue
-      }
-      const block = publishBlock(blockState)
-      if (block.overflow) overflow = true
-      // A refused block still gets a segment so the UI can say the interface
-      // was dropped; an in-flight block with nothing to draw yet stays hidden.
-      if (!block.spec && !block.overflow && block.diagnostics.length === 0)
-        continue
-      segments.push({ kind: 'spec', part: index, block })
+      continue
     }
-    if (last?.kind !== 'text' && visibleTail.trim()) {
+    // A protocol fence takes the GenUI path even before there is a usable
+    // tree. Raw structural text is not Markdown.
+    hasSpec = true
+    const blockState = piece.block
+    if (
+      !blockState.overflow &&
+      blockState.closed &&
+      !blockState.attemptedSpec &&
+      isEmptySpec(blockState.spec) &&
+      blockState.raw.trim()
+    ) {
       segments.push({
         kind: 'text',
-        id: `text-${part.textCount + 1}`,
-        text: visibleTail,
-        part: index,
+        id: `${blockState.id}-raw`,
+        text: blockState.raw.replace(/\n+$/, ''),
+        part: piece.part,
       })
+      continue
     }
+    const block = publishBlock(blockState)
+    if (block.overflow) overflow = true
+    if (!block.spec && !block.overflow && block.diagnostics.length === 0)
+      continue
+    segments.push({ kind: 'spec', part: piece.part, block })
+  }
+  const tailPart = state.linePart
+  if (last?.kind !== 'text' && tailPart !== null && visibleTail.trim()) {
+    segments.push({
+      kind: 'text',
+      id: `text-${state.textCount + 1}`,
+      text: visibleTail,
+      part: tailPart,
+    })
   }
   return { segments, hasSpec, overflow }
+}
+
+function appendFragment(
+  state: SplitterState,
+  part: number,
+  fragment: string,
+  terminator: '' | '\n' | 'eof',
+): void {
+  if (state.fence === 'genui') {
+    processCompact(state, fragment, terminator)
+    return
+  }
+  if (fragment.length > 0) {
+    state.linePart ??= part
+    if (state.line.length + fragment.length > MAX_TOTAL_TEXT_BYTES) {
+      state.lineOverflow = true
+      state.line = ''
+      state.textOverflow = true
+      if (state.current) {
+        state.current.overflow = true
+        state.current.published = null
+      }
+    } else if (!state.lineOverflow) {
+      state.line += fragment
+    }
+  }
+  if (terminator) {
+    const line = state.line
+    const linePart = state.linePart ?? part
+    const lineOverflow = state.lineOverflow
+    state.line = ''
+    state.linePart = null
+    state.lineOverflow = false
+    if (!lineOverflow && (line || terminator === '\n'))
+      processLine(state, linePart, line)
+  }
+}
+
+function appendPartDelta(
+  state: SplitterState,
+  part: number,
+  delta: string,
+): void {
+  let start = 0
+  while (start < delta.length) {
+    const newline = delta.indexOf('\n', start)
+    if (newline === -1) {
+      appendFragment(state, part, delta.slice(start), '')
+      return
+    }
+    appendFragment(state, part, delta.slice(start, newline), '\n')
+    start = newline + 1
+  }
 }
 
 function createState(
@@ -813,6 +852,10 @@ function createState(
 ): SplitterState {
   return {
     parts: [],
+    pieces: [],
+    line: '',
+    linePart: null,
+    lineOverflow: false,
     fence: null,
     compactMarker: null,
     markdownFence: null,
@@ -820,6 +863,7 @@ function createState(
     current: null,
     loose: null,
     blockCount: 0,
+    textCount: 0,
     textBytes: 0,
     textOverflow: false,
   }
@@ -868,35 +912,16 @@ export function createSpecSplitter(): SpecSplitter {
       const text = typeof parts[index] === 'string' ? parts[index] : ''
       let part = state.parts[index]
       if (!part) {
-        part = { text: '', buffer: '', pieces: [], textCount: 0 }
+        part = { text: '' }
         state.parts[index] = part
       }
-      const current: PartState = part
-      if (text.length > current.text.length) {
-        current.buffer += text.slice(current.text.length)
-        current.text = text
+      if (text.length > part.text.length) {
+        appendPartDelta(state, index, text.slice(part.text.length))
+        part.text = text
       }
-      const lines = current.buffer.split('\n')
-      const lastLine = lines.pop() ?? ''
-      for (const line of lines) processLine(state, current, line, '\n')
-      current.buffer = lastLine
-      const lastPart = index === parts.length - 1
-      if (final || !lastPart) {
-        if (lastLine || (final && lastPart && state.fence === 'genui')) {
-          processLine(state, current, lastLine, final && lastPart ? 'eof' : '')
-        }
-        current.buffer = ''
-      } else if (state.fence === 'genui') {
-        processCompact(state, lastLine, '')
-        current.buffer = ''
-      }
-      if (current.buffer.length > MAX_TOTAL_TEXT_BYTES) {
-        state.textOverflow = true
-        if (state.current) {
-          state.current.overflow = true
-          state.current.published = null
-        }
-      }
+    }
+    if (final && parts.length > 0) {
+      appendFragment(state, parts.length - 1, '', 'eof')
     }
     if (final && state.current) finishBlock(state, state.current, true)
     if (final && state.loose) finishBlock(state, state.loose)

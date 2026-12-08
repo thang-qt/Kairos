@@ -7,6 +7,9 @@ import '@/styles.css'
 const container = document.getElementById('root')!
 const root = createRoot(container)
 const answerIndexes = new Set([0])
+const parts: Array<{ type: 'text'; text: string }> = [
+  { type: 'text', text: '' },
+]
 let text = ''
 let startedAt = 0
 let endedAt: number | null = null
@@ -167,7 +170,7 @@ function render(streaming: boolean) {
   flushSync(function updateAnswer() {
     root.render(
       <AssistantAnswer
-        parts={[{ type: 'text', text }]}
+        parts={parts}
         answerIndexes={answerIndexes}
         streaming={streaming}
         blockRemoteImages
@@ -181,8 +184,15 @@ Object.assign(window, {
     start() {
       startedAt = performance.now()
     },
-    push(delta: string) {
+    push(delta: string, newPart = false) {
       text += delta
+      if (newPart) {
+        answerIndexes.add(parts.length)
+        parts.push({ type: 'text', text: delta })
+      } else {
+        const last = parts.length - 1
+        parts[last] = { type: 'text', text: parts[last]!.text + delta }
+      }
       render(true)
     },
     finish() {

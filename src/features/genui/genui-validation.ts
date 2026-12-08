@@ -1,5 +1,7 @@
 import {
   evaluateVisibility,
+  splitRepeatVisibility,
+  VisibilityConditionStrictSchema,
   getByPath,
   resolvePropValue,
   resolveRepeatItemStatePath,
@@ -15,6 +17,7 @@ import { compactDerivedGraph } from './genui-derived.ts'
 import type { ExpressionDiagnosticCode } from './genui-expressions.ts'
 import {
   genuiFunctionsForGraph,
+  isGenUIAggregateBudgetFailure,
   isGenUIExpressionFailure,
 } from './genui-functions.ts'
 
@@ -46,7 +49,7 @@ export type GenUIDiagnostic = {
 
 const MAX_DIAGNOSTICS = 24
 const MAX_VALIDATION_NODES = 16000
-const MAX_COMPUTED_CALLS = 128
+const MAX_VALIDATION_EVALUATIONS = 128
 const MAX_REPEAT_SAMPLES = 4
 const stateDirectives = ['$state', '$bindState', '$item', '$bindItem'] as const
 
@@ -125,7 +128,6 @@ export function validateCompletedGenUISpec(
     spec.state === undefined || isRecord(spec.state) ? (spec.state ?? {}) : {}
   let current: Pick<GenUIDiagnostic, 'elementKey' | 'prop'> = {}
   let spent = 0
-  let computedCalls = 0
   let exhausted = false
 
   function mark(code: GenUIDiagnosticCode, message: string): void {
@@ -155,20 +157,23 @@ export function validateCompletedGenUISpec(
   const registered = genuiFunctionsForGraph(
     compactDerivedGraph(spec),
     () => state,
+    { maxCalls: MAX_VALIDATION_EVALUATIONS },
   )
   for (const [name, fn] of Object.entries(registered)) {
     functions[name] = function evaluateComputed(args) {
-      if (exhausted || ++computedCalls > MAX_COMPUTED_CALLS) {
-        exhausted = true
-        mark(
-          'validation_budget',
-          'The completed interface exceeds the calculation validation budget.',
-        )
-        return undefined
-      }
+      if (exhausted) return undefined
       const result = fn(args)
-      if (isGenUIExpressionFailure(result))
-        mark(result.diagnostic.code, result.diagnostic.message)
+      if (isGenUIExpressionFailure(result)) {
+        if (isGenUIAggregateBudgetFailure(result)) {
+          exhausted = true
+          mark(
+            'validation_budget',
+            'The completed interface exceeds the shared calculation validation budget.',
+          )
+        } else {
+          mark(result.diagnostic.code, result.diagnostic.message)
+        }
+      }
       return result
     }
   }
@@ -192,11 +197,13 @@ export function validateCompletedGenUISpec(
     path: unknown,
     ctx: PropResolutionContext,
     relative: boolean,
+    resolve: boolean,
   ): boolean {
     if (!validPath(path, relative)) {
       mark('invalid_binding', 'Expected a valid state path.')
       return false
     }
+    if (!resolve) return true
     if (relative && ctx.repeatBasePath === undefined) {
       mark(
         'missing_state',
@@ -222,9 +229,14 @@ export function validateCompletedGenUISpec(
     return true
   }
 
-  function inspect(value: unknown, ctx: PropResolutionContext): boolean {
+  function inspect(
+    value: unknown,
+    ctx: PropResolutionContext,
+    resolve = true,
+  ): boolean {
     if (!take()) return false
-    if (Array.isArray(value)) return value.every((entry) => inspect(entry, ctx))
+    if (Array.isArray(value))
+      return value.every((entry) => inspect(entry, ctx, resolve))
     if (!isRecord(value)) return true
     for (const directive of stateDirectives) {
       if (Object.hasOwn(value, directive)) {
@@ -232,11 +244,13 @@ export function validateCompletedGenUISpec(
           value[directive],
           ctx,
           directive === '$item' || directive === '$bindItem',
+          resolve,
         )
       }
     }
     if (Object.hasOwn(value, '$index')) {
-      if (value.$index === true && ctx.repeatIndex !== undefined) return true
+      if (value.$index === true && (!resolve || ctx.repeatIndex !== undefined))
+        return true
       mark(
         'invalid_binding',
         'Repeat indexes require $index: true inside a repeat.',
@@ -262,10 +276,20 @@ export function validateCompletedGenUISpec(
         )
         return false
       }
-      return Object.values(value.args).every((arg) => inspect(arg, ctx))
+      return Object.values(value.args).every((arg) =>
+        inspect(arg, ctx, resolve),
+      )
     }
     if (Object.hasOwn(value, '$cond')) {
-      if (!inspect(value.$cond, ctx)) return false
+      if (!VisibilityConditionStrictSchema.safeParse(value.$cond).success) {
+        mark('invalid_binding', 'Expected a valid condition.')
+        return false
+      }
+      if (!inspect(value.$cond, ctx, resolve)) return false
+      if (!resolve) {
+        const thenValid = inspect(value.$then, ctx, false)
+        return inspect(value.$else, ctx, false) && thenValid
+      }
       const selected = evaluateVisibility(
         value.$cond as VisibilityCondition,
         ctx,
@@ -280,15 +304,58 @@ export function validateCompletedGenUISpec(
       let valid = true
       for (const [, path] of value.$template.matchAll(/\$\{([^}]+)\}/g)) {
         if (path?.startsWith('/'))
-          valid = checkReference(path, ctx, false) && valid
-        else if (path && getByPath(ctx.repeatItem, path) == null) {
-          valid = checkReference('/' + path, ctx, false) && valid
+          valid = checkReference(path, ctx, false, resolve) && valid
+        else if (
+          path &&
+          (!resolve || getByPath(ctx.repeatItem, path) == null)
+        ) {
+          valid = checkReference('/' + path, ctx, false, resolve) && valid
         }
         if (!take()) return false
       }
       return valid
     }
-    return Object.values(value).every((entry) => inspect(entry, ctx))
+    return Object.values(value).every((entry) => inspect(entry, ctx, resolve))
+  }
+
+  function containsDynamic(value: unknown): boolean {
+    if (hasDirective(value)) return true
+    if (Array.isArray(value)) return value.some(containsDynamic)
+    return isRecord(value) && Object.values(value).some(containsDynamic)
+  }
+
+  function checkCatalogValue(
+    schema: z.ZodType,
+    value: unknown,
+    elementType: string,
+    prop: string,
+  ): void {
+    if (
+      elementType === 'Metric' &&
+      prop === 'value' &&
+      typeof value === 'string' &&
+      value.trim() === ''
+    ) {
+      mark('invalid_value', 'A metric needs a non-empty value.')
+      return
+    }
+    const typed = schema.safeParse(normalizeMissingNullable(schema, value))
+    if (!typed.success) {
+      const path = typed.error.issues[0]?.path.join('.')
+      mark(
+        'invalid_value',
+        path
+          ? `Property does not match the catalog type at ${path}.`
+          : 'Property does not match the catalog type.',
+      )
+    }
+  }
+
+  const invalidVisibility = new Set<string>()
+  const invalidRepeats = new Set<string>()
+  const structuralContext: PropResolutionContext = {
+    stateModel: state,
+    functions,
   }
 
   for (const [key, el] of Object.entries(elements)) {
@@ -355,6 +422,40 @@ export function validateCompletedGenUISpec(
             'This property is not defined in the catalog.',
           )
       }
+    if (el.visible !== undefined) {
+      current = { elementKey: key, prop: 'visible' }
+      if (
+        !inspect(el.visible, structuralContext, false) ||
+        !VisibilityConditionStrictSchema.safeParse(el.visible).success
+      ) {
+        invalidVisibility.add(key)
+        mark('invalid_binding', 'Expected a valid visibility condition.')
+      }
+    }
+    if (el.repeat !== undefined) {
+      current = { elementKey: key, prop: 'repeat.statePath' }
+      const source = isRecord(el.repeat) ? el.repeat.statePath : undefined
+      if (
+        !validPath(source, false) &&
+        !(isRecord(source) && validPath(source.$item, true))
+      ) {
+        invalidRepeats.add(key)
+        mark(
+          'invalid_binding',
+          'A repeat needs an absolute state path or a relative repeat item path.',
+        )
+      }
+    }
+    const rawProps = isRecord(el.props) ? el.props : {}
+    for (const [prop, schema] of Object.entries(
+      def.props.shape as Record<string, z.ZodType>,
+    )) {
+      if (!take()) break
+      current = { elementKey: key, prop }
+      const raw = Object.hasOwn(rawProps, prop) ? rawProps[prop] : undefined
+      if (!inspect(raw, structuralContext, false)) continue
+      if (!containsDynamic(raw)) checkCatalogValue(schema, raw, el.type, prop)
+    }
   }
 
   current = {}
@@ -388,9 +489,15 @@ export function validateCompletedGenUISpec(
       !Object.hasOwn(genuiCatalog.data.components, el.type)
     )
       return
-    active.add(key)
+    if (invalidVisibility.has(key)) return
+    const condition = el.visible as VisibilityCondition | undefined
+    const { container, itemFilter } =
+      isRecord(el.repeat) && ctx.repeatBasePath === undefined
+        ? splitRepeatVisibility(condition)
+        : { container: condition, itemFilter: undefined }
     current = { elementKey: key, prop: 'visible' }
-    if (el.visible !== undefined) inspect(el.visible, ctx)
+    if (!inspect(container, ctx) || !evaluateVisibility(container, ctx)) return
+    active.add(key)
     const def =
       genuiCatalog.data.components[
         el.type as keyof typeof genuiCatalog.data.components
@@ -402,6 +509,7 @@ export function validateCompletedGenUISpec(
       if (!take()) break
       current = { elementKey: key, prop }
       const raw = Object.hasOwn(rawProps, prop) ? rawProps[prop] : undefined
+      if (!containsDynamic(raw)) continue
       try {
         if (!inspect(raw, ctx)) continue
         const resolved = resolvePropValue(raw, ctx)
@@ -413,27 +521,7 @@ export function validateCompletedGenUISpec(
           )
           continue
         }
-        if (
-          el.type === 'Metric' &&
-          prop === 'value' &&
-          typeof resolved === 'string' &&
-          resolved.trim() === ''
-        ) {
-          mark('invalid_value', 'A metric needs a non-empty value.')
-          continue
-        }
-        const typed = schema.safeParse(
-          normalizeMissingNullable(schema, resolved),
-        )
-        if (!typed.success) {
-          const path = typed.error.issues[0]?.path.join('.')
-          mark(
-            'invalid_value',
-            path
-              ? `Property does not match the catalog type at ${path}.`
-              : 'Property does not match the catalog type.',
-          )
-        }
+        checkCatalogValue(schema, resolved, el.type, prop)
       } catch {
         mark('invalid_value', 'The property could not be resolved.')
       }
@@ -445,7 +533,7 @@ export function validateCompletedGenUISpec(
         if (typeof child === 'string') visit(child, scope, depth + 1)
       }
     }
-    if (isRecord(el.repeat)) {
+    if (isRecord(el.repeat) && !invalidRepeats.has(key)) {
       current = { elementKey: key, prop: 'repeat.statePath' }
       const source = el.repeat.statePath
       const absolute = validPath(source, false)
@@ -470,24 +558,22 @@ export function validateCompletedGenUISpec(
           ].slice(0, MAX_REPEAT_SAMPLES)
           for (const index of indexes) {
             if (index < 0 || index >= items.length) continue
-            visitChildren(el.children, {
+            const itemContext = {
               ...ctx,
               repeatBasePath: resolveRepeatItemStatePath(pointer, index),
               repeatItem: items[index],
               repeatIndex: index,
-            })
+            }
+            current = { elementKey: key, prop: 'visible' }
+            if (
+              inspect(itemFilter, itemContext) &&
+              evaluateVisibility(itemFilter, itemContext)
+            )
+              visitChildren(el.children, itemContext)
           }
         }
-      } else
-        mark(
-          'invalid_binding',
-          'A repeat needs an absolute state path or a relative repeat item path.',
-        )
-    } else {
-      if (el.repeat !== undefined) {
-        current = { elementKey: key, prop: 'repeat' }
-        mark('invalid_binding', 'A repeat descriptor must be an object.')
       }
+    } else if (el.repeat === undefined) {
       visitChildren(el.children, ctx)
     }
     if (isRecord(el.slots)) {

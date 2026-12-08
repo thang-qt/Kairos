@@ -79,6 +79,29 @@ async function sliderValue(control) {
   return parseDisplay(value)
 }
 
+async function numericControl(widget, label) {
+  for (const role of ['slider', 'spinbutton', 'textbox']) {
+    const locator = await firstVisible(widget.getByRole(role, { name: label }))
+    if (locator) return { role, locator }
+  }
+  return null
+}
+
+async function controlValue(control) {
+  return sliderValue(control?.locator)
+}
+
+async function editNumeric(page, control, keyboardKey, inputValue) {
+  if (!control) return
+  if (control.role === 'slider') {
+    await control.locator.press(keyboardKey, { timeout: 2000 })
+  } else {
+    await control.locator.fill(String(inputValue), { timeout: 2000 })
+    await control.locator.press('Tab', { timeout: 2000 })
+  }
+  await settle(page)
+}
+
 function numeric(checks, name, expected, actual, tolerance = 0) {
   checks.push({
     name,
@@ -153,18 +176,23 @@ async function mortgage({ page, widget, checks }) {
 }
 
 async function savings({ page, widget, checks }) {
-  const target = await slider(widget, /\b(target|goal)\b/i)
-  const term = await slider(widget, /\b(years|deadline|time|term)\b/i)
-  const rate = await slider(widget, /\b(rate|apy|apr)\b/i)
+  const target = await numericControl(widget, /\b(target|goal)\b/i)
+  const term = await numericControl(widget, /\b(years|deadline|time|term)\b/i)
+  const rate = await numericControl(widget, /\b(rate|apy|apr)\b/i)
   const amountLabel =
-    /^(?:(?:(?:required|recommended|estimated) )?monthly (?:deposit|contribution|savings|amount|payment)|(?:save|deposit|contribute|required) per month)$/i
+    /^(?:(?:(?:required|recommended|estimated) )?monthly (?:deposit|contribution|savings|amount|payment)|(?:save|deposit|contribute|required) (?:per|each|every) month)(?:\s*\((?:USD|\$)\))?$/i
   async function sample(stage) {
-    const endAmount = await sliderValue(target)
-    const months = (await sliderValue(term)) * 12
-    const apr = (await sliderValue(rate)) ?? 3.5
-    const r = apr / 1200
+    const endAmount = await controlValue(target)
+    const years = await controlValue(term)
+    const apr = rate ? await controlValue(rate) : 3.5
+    const months = years === null ? null : years * 12
+    const r = apr === null ? null : apr / 1200
     const expected =
-      r === 0 ? endAmount / months : (endAmount * r) / ((1 + r) ** months - 1)
+      endAmount === null || months === null || months <= 0 || r === null
+        ? null
+        : r === 0
+          ? endAmount / months
+          : (endAmount * r) / ((1 + r) ** months - 1)
     numeric(
       checks,
       `${stage}: required end-of-month deposit`,
@@ -173,8 +201,8 @@ async function savings({ page, widget, checks }) {
       1,
     )
   }
-  const initialTarget = await sliderValue(target)
-  const initialTerm = await sliderValue(term)
+  const initialTarget = await controlValue(target)
+  const initialTerm = await controlValue(term)
   numeric(checks, 'prompt target dollars', 30000, initialTarget)
   numeric(checks, 'prompt deadline in years', 4, initialTerm)
   if (rate)
@@ -182,89 +210,143 @@ async function savings({ page, widget, checks }) {
       checks,
       'prompt annual interest',
       3.5,
-      await sliderValue(rate),
+      await controlValue(rate),
       0.001,
     )
   await sample('initial')
-  if (target) await target.press('ArrowRight', { timeout: 2000 })
-  await settle(page)
-  const changedTarget = await sliderValue(target)
+  await editNumeric(page, target, 'ArrowRight', 35000)
+  let changedTarget = await controlValue(target)
+  if (target?.role === 'slider' && changedTarget === initialTarget) {
+    await editNumeric(page, target, 'ArrowLeft', 35000)
+    changedTarget = await controlValue(target)
+  }
   criterion(
     checks,
-    'keyboard edit changed the target',
-    changedTarget !== null && changedTarget > initialTarget,
+    'user edit changed the target',
+    changedTarget !== null &&
+      changedTarget > 0 &&
+      changedTarget !== initialTarget,
     { before: initialTarget, after: changedTarget },
   )
   await sample('after target edit')
-  if (term) await term.press('ArrowRight', { timeout: 2000 })
-  await settle(page)
-  const changedTerm = await sliderValue(term)
+  await editNumeric(page, term, 'ArrowRight', 5)
+  let changedTerm = await controlValue(term)
+  if (term?.role === 'slider' && changedTerm === initialTerm) {
+    await editNumeric(page, term, 'ArrowLeft', 5)
+    changedTerm = await controlValue(term)
+  }
   criterion(
     checks,
-    'keyboard edit changed the deadline',
-    changedTerm !== null && changedTerm > initialTerm,
+    'user edit changed the deadline',
+    changedTerm !== null && changedTerm > 0 && changedTerm !== initialTerm,
     { before: initialTerm, after: changedTerm },
   )
   await sample('after deadline edit')
 }
 
+const storageLabels = {
+  GiB: /^(?:(?:result|amount|output) in )?(?:GiB(?:\s*\(binary\))?|gibibytes?(?:\s*\(GiB\))?)$/i,
+  GB: /^(?:(?:result|amount|output) in )?(?:GB(?:\s*\(decimal\))?|gigabytes?(?:\s*\(GB\))?)$/i,
+}
+
 async function storage({ page, widget, checks }) {
-  const amount =
-    (await firstVisible(
-      widget.getByRole('spinbutton', { name: /amount|value|size/i }),
-    )) ??
-    (await firstVisible(
-      widget.getByRole('textbox', { name: /amount|value|size/i }),
-    ))
+  const amount = await numericControl(widget, /\b(amount|value|size)\b/i)
   const unit = await firstVisible(
     widget.getByRole('combobox', { name: /unit|convert from/i }),
   )
-  criterion(checks, 'amount and unit controls present', amount && unit)
-  if (!amount || !unit) return
-  const giBLabel =
-    /^(?:(?:result|amount|output) in )?(?:GiB|gibibytes?(?:\s*\(GiB\))?)$/i
-  const gbLabel =
-    /^(?:(?:result|amount|output) in )?(?:GB|gigabytes?(?:\s*\(GB\))?)$/i
-  async function selectUnit(prefix) {
-    if (
+  const unitOptionName = (name) => new RegExp(`^${name}\\b`, 'i')
+  const radios = Object.fromEntries(
+    await Promise.all(
+      ['GB', 'GiB'].map(async (name) => [
+        name,
+        await firstVisible(
+          widget.getByRole('radio', { name: unitOptionName(name) }),
+        ),
+      ]),
+    ),
+  )
+  const unitControls = unit || (radios.GB && radios.GiB)
+  criterion(checks, 'amount and unit controls present', amount && unitControls)
+  if (!amount || !unitControls) return
+  async function selectUnit(name) {
+    if (!unit) {
+      await radios[name].check({ timeout: 2000 })
+    } else if (
       await unit.evaluate((element) => element instanceof HTMLSelectElement)
     ) {
-      await unit.selectOption(prefix, { timeout: 2000 })
+      const matchingValue = await unit.evaluate((element, name) => {
+        const unitName = new RegExp(`^${name}\\b`, 'i')
+        return (
+          Array.from(element.options).find(
+            (option) => unitName.test(option.label) || option.value === name,
+          )?.value ?? null
+        )
+      }, name)
+      if (matchingValue === null) return false
+      await unit.selectOption(matchingValue, { timeout: 2000 })
     } else {
       await unit.click({ timeout: 2000 })
-      const option = page
-        .getByRole('option', { name: new RegExp('^' + prefix + '\\b', 'i') })
+      await page
+        .getByRole('listbox')
+        .getByRole('option', { name: unitOptionName(name) })
         .first()
-      await option.click({ timeout: 2000 })
+        .click({ timeout: 2000 })
     }
     await settle(page)
+    return true
   }
-  await amount.fill('256', { timeout: 2000 })
-  await selectUnit('GB')
-  numeric(
+  async function setAmount(inputValue, sliderKey) {
+    await editNumeric(page, amount, sliderKey, inputValue)
+    const actual = await controlValue(amount)
+    if (amount.role !== 'slider')
+      numeric(checks, `amount field accepts ${inputValue}`, inputValue, actual)
+    return actual
+  }
+  async function sample(stage, from, to, input) {
+    const ratio = from === 'GB' ? 10 ** 9 / 2 ** 30 : 2 ** 30 / 10 ** 9
+    numeric(
+      checks,
+      stage,
+      input === null ? null : input * ratio,
+      parseDisplay(await metric(widget, storageLabels[to])),
+      0.01,
+    )
+  }
+
+  criterion(checks, 'GB can be selected', await selectUnit('GB'))
+  const first = await setAmount(256, 'Home')
+  criterion(
     checks,
-    '256 GB → GiB',
-    (256 * 10 ** 9) / 2 ** 30,
-    parseDisplay(await metric(widget, giBLabel)),
-    0.01,
+    'first amount edit yields a nonnegative finite input',
+    Number.isFinite(first) && first >= 0,
+    { after: first },
   )
-  await amount.fill('512', { timeout: 2000 })
-  await settle(page)
-  numeric(
+  await sample('first GB → GiB', 'GB', 'GiB', first)
+  const second = await setAmount(512, 'End')
+  criterion(
     checks,
-    'changing amount to 512 GB updates GiB',
-    (512 * 10 ** 9) / 2 ** 30,
-    parseDisplay(await metric(widget, giBLabel)),
-    0.01,
+    'changing the amount produces a distinct nonnegative input',
+    Number.isFinite(first) &&
+      Number.isFinite(second) &&
+      second >= 0 &&
+      Math.abs(second - first) >= 0.05,
+    { before: first, after: second },
   )
-  await selectUnit('GiB')
-  numeric(
+  await sample('changing amount updates GiB', 'GB', 'GiB', second)
+  criterion(checks, 'GiB can be selected', await selectUnit('GiB'))
+  // A unit picker may preserve the number or convert the entry to preserve
+  // the physical quantity. Verify the reverse direction at a known high
+  // amount without requiring either input-preservation convention.
+  const switched = await controlValue(amount)
+  const reverseAmount =
+    switched === second ? switched : await setAmount(512, 'End')
+  criterion(
     checks,
-    'switching the unit to 512 GiB updates GB',
-    (512 * 2 ** 30) / 10 ** 9,
-    parseDisplay(await metric(widget, gbLabel)),
-    0.01,
+    'reverse conversion has a positive finite input',
+    Number.isFinite(reverseAmount) && reverseAmount > 0,
+    { after: reverseAmount },
   )
+  await sample('switching the unit updates GB', 'GiB', 'GB', reverseAmount)
 }
 
 async function revenue({ widget, checks }) {

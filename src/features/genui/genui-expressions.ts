@@ -768,13 +768,32 @@ type Scope = {
   parent: Scope | null
 }
 
-type EvaluationState = {
-  steps: number
-  variables: Record<string, ExpressionValue>
+export const GENUI_SHARED_WORK_BUDGET_MESSAGE =
+  'The interface exceeded its shared calculation work budget.'
+
+export type ExpressionEvaluationOptions = {
+  /** Host-only lookup, called on demand after local variables and before constants. */
+  resolve?: (name: string) => ExpressionEvaluationResult | undefined
+  /** Counts work across all actual evaluations in one interface state snapshot. */
+  takeWork?: (units: number) => boolean
 }
 
-function bumpStep(state: EvaluationState): void {
-  state.steps += 1
+type EvaluationState = {
+  steps: number
+  options: ExpressionEvaluationOptions
+}
+
+function takeExpressionWork(
+  options: ExpressionEvaluationOptions,
+  units: number,
+): void {
+  if (options.takeWork && !options.takeWork(units))
+    throw expressionError('budget_exceeded', GENUI_SHARED_WORK_BUDGET_MESSAGE)
+}
+
+function bumpStep(state: EvaluationState, units = 1): void {
+  takeExpressionWork(state.options, units)
+  state.steps += units
   if (state.steps > EXPRESSION_LIMITS.maxSteps) {
     throw expressionError(
       'budget_exceeded',
@@ -863,7 +882,7 @@ function requireString(value: ExpressionValue, context: string): string {
       `${context} expects a string, received ${describeValue(value)}`,
     )
   }
-  return value
+  return checkString(value, context)
 }
 
 function requireArity(
@@ -885,7 +904,7 @@ function requireArity(
 /** Convert a primitive to display text. Arrays and objects are not printable. */
 function displayString(value: ExpressionValue, context: string): string {
   if (value === null) return ''
-  if (typeof value === 'string') return value
+  if (typeof value === 'string') return checkString(value, context)
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (typeof value === 'number') return String(finiteResult(value, context))
   throw expressionError(
@@ -908,7 +927,9 @@ function valuesEqual(
   left: ExpressionValue,
   right: ExpressionValue,
   depth: number,
+  state: EvaluationState,
 ): boolean {
+  bumpStep(state)
   if (depth > EXPRESSION_LIMITS.maxDepth) {
     throw expressionError(
       'budget_exceeded',
@@ -919,8 +940,10 @@ function valuesEqual(
   if (Array.isArray(left) || Array.isArray(right)) {
     if (!Array.isArray(left) || !Array.isArray(right)) return false
     if (left.length !== right.length) return false
+    checkArrayLength(left, 'Comparison')
     for (let index = 0; index < left.length; index += 1) {
-      if (!valuesEqual(left[index], right[index], depth + 1)) return false
+      if (!valuesEqual(left[index], right[index], depth + 1, state))
+        return false
     }
     return true
   }
@@ -931,19 +954,27 @@ function valuesEqual(
     const leftRecord = left as { [key: string]: ExpressionValue }
     const rightRecord = right as { [key: string]: ExpressionValue }
     const leftKeys = Object.keys(leftRecord)
-    if (leftKeys.length !== Object.keys(rightRecord).length) return false
+    const rightKeys = Object.keys(rightRecord)
+    bumpStep(state, leftKeys.length + rightKeys.length)
+    if (leftKeys.length !== rightKeys.length) return false
     for (const key of leftKeys) {
       if (!hasOwnKey(rightRecord, key)) return false
-      if (!valuesEqual(leftRecord[key], rightRecord[key], depth + 1))
+      if (!valuesEqual(leftRecord[key], rightRecord[key], depth + 1, state))
         return false
     }
     return true
   }
   if (typeof left !== typeof right) return false
+  if (typeof left === 'string' && typeof right === 'string')
+    bumpStep(state, Math.ceil((left.length + right.length) / 64))
   return left === right
 }
 
-function resolveIdentifier(name: string, scope: Scope): ExpressionValue {
+function resolveIdentifier(
+  name: string,
+  scope: Scope,
+  state: EvaluationState,
+): ExpressionValue {
   if (BLOCKED_NAMES.has(name)) {
     throw expressionError(
       'unsupported_operation',
@@ -960,6 +991,11 @@ function resolveIdentifier(name: string, scope: Scope): ExpressionValue {
       return value
     }
     current = current.parent
+  }
+  const resolved = state.options.resolve?.(name)
+  if (resolved) {
+    if (resolved.ok) return resolved.value
+    throw expressionError(resolved.diagnostic.code, resolved.diagnostic.message)
   }
   // Constants are resolved after caller variables so a variable can shadow them.
   if (name === 'pi') return Math.PI
@@ -1080,7 +1116,7 @@ function evaluateNode(
       return record
     }
     case 'identifier':
-      return resolveIdentifier(node.name, scope)
+      return resolveIdentifier(node.name, scope, state)
     case 'unary': {
       const operand = evaluateNode(node.operand, state, scope, depth + 1)
       if (node.operator === '!') return !isTruthy(operand)
@@ -1137,13 +1173,14 @@ function evaluateBinary(
   }
   const left = evaluateNode(node.left, state, scope, depth + 1)
   const right = evaluateNode(node.right, state, scope, depth + 1)
-  return applyBinaryOperator(node.operator, left, right)
+  return applyBinaryOperator(node.operator, left, right, state)
 }
 
 function applyBinaryOperator(
   operator: string,
   left: ExpressionValue,
   right: ExpressionValue,
+  state: EvaluationState,
 ): ExpressionValue {
   switch (operator) {
     case '+':
@@ -1184,9 +1221,9 @@ function applyBinaryOperator(
       return finiteResult(Math.pow(a, b), '"**"')
     }
     case '==':
-      return valuesEqual(left, right, 1)
+      return valuesEqual(left, right, 1, state)
     case '!=':
-      return !valuesEqual(left, right, 1)
+      return !valuesEqual(left, right, 1, state)
     case '<':
     case '<=':
     case '>':
@@ -1304,7 +1341,7 @@ function evaluateCall(
   for (const argument of node.args) {
     args.push(evaluateNode(argument, state, scope, depth + 1))
   }
-  return callBuiltin(name, args)
+  return callBuiltin(name, args, state)
 }
 
 function evaluateLazyCall(
@@ -1377,10 +1414,12 @@ function evaluateLazyCall(
 function collectNumbers(
   name: string,
   args: Array<ExpressionValue>,
+  state: EvaluationState,
 ): Array<number> {
   if (args.length === 1 && Array.isArray(args[0])) {
     const items = args[0]
     checkArrayLength(items, `${name}()`)
+    bumpStep(state, items.length * 2)
     const numbers: Array<number> = []
     for (const item of items) numbers.push(requireNumber(item, `${name}()`))
     return numbers
@@ -1435,6 +1474,7 @@ function normalizeSliceIndex(value: number, length: number): number {
 function callBuiltin(
   name: string,
   args: Array<ExpressionValue>,
+  state: EvaluationState,
 ): ExpressionValue {
   const numericFunction = NUMERIC_FUNCTIONS.get(name)
   if (numericFunction) {
@@ -1505,7 +1545,7 @@ function callBuiltin(
     }
     case 'min':
     case 'max': {
-      const numbers = collectNumbers(name, args)
+      const numbers = collectNumbers(name, args, state)
       if (numbers.length === 0) {
         throw expressionError(
           'invalid_argument',
@@ -1520,7 +1560,9 @@ function callBuiltin(
       if (Array.isArray(value)) return value.length
       if (typeof value === 'string') return value.length
       if (value !== null && typeof value === 'object') {
-        return Object.keys(value).length
+        const count = Object.keys(value).length
+        bumpStep(state, count)
+        return count
       }
       throw expressionError(
         'invalid_argument',
@@ -1528,13 +1570,13 @@ function callBuiltin(
       )
     }
     case 'sum': {
-      const numbers = collectNumbers(name, args)
+      const numbers = collectNumbers(name, args, state)
       let total = 0
       for (const number of numbers) total += number
       return finiteResult(total, 'sum()')
     }
     case 'average': {
-      const numbers = collectNumbers(name, args)
+      const numbers = collectNumbers(name, args, state)
       if (numbers.length === 0) {
         throw expressionError(
           'invalid_argument',
@@ -1546,7 +1588,7 @@ function callBuiltin(
       return finiteResult(total / numbers.length, 'average()')
     }
     case 'median': {
-      const numbers = collectNumbers(name, args)
+      const numbers = collectNumbers(name, args, state)
       if (numbers.length === 0) {
         throw expressionError(
           'invalid_argument',
@@ -1554,6 +1596,7 @@ function callBuiltin(
         )
       }
       const sorted = numbers.slice().sort(function (left, right) {
+        bumpStep(state)
         return left - right
       })
       const middle = Math.floor(sorted.length / 2)
@@ -1564,6 +1607,7 @@ function callBuiltin(
       requireArity(name, args, 1, 1)
       const items = requireArray(args[0], 'sort()')
       checkArrayLength(items, 'sort()')
+      bumpStep(state, items.length * 3)
       const allNumbers = items.every(function (item) {
         return typeof item === 'number'
       })
@@ -1579,12 +1623,14 @@ function callBuiltin(
       const copy = items.slice()
       if (allNumbers) {
         copy.sort(function (left, right) {
+          bumpStep(state)
           return requireNumber(left, 'sort()') - requireNumber(right, 'sort()')
         })
       } else {
         // Code-unit order, never localeCompare: results must not depend on the
         // browser locale.
         copy.sort(function (left, right) {
+          bumpStep(state)
           const a = requireString(left, 'sort()')
           const b = requireString(right, 'sort()')
           if (a === b) return 0
@@ -1597,6 +1643,7 @@ function callBuiltin(
       requireArity(name, args, 1, 1)
       const items = requireArray(args[0], 'reverse()')
       checkArrayLength(items, 'reverse()')
+      bumpStep(state, items.length * 2)
       return items.slice().reverse()
     }
     case 'slice': {
@@ -1611,6 +1658,7 @@ function callBuiltin(
         args.length === 3
           ? normalizeSliceIndex(requireNumber(args[2], 'slice()'), items.length)
           : items.length
+      bumpStep(state, Math.max(0, end - start))
       const out = items.slice(start, Math.max(start, end))
       checkArrayLength(out, 'slice()')
       return out
@@ -1619,6 +1667,7 @@ function callBuiltin(
       requireArity(name, args, 1, 2)
       const items = requireArray(args[0], 'join()')
       checkArrayLength(items, 'join()')
+      bumpStep(state, items.length)
       const separator =
         args.length === 2 ? requireString(args[1], 'join()') : ','
       let text = ''
@@ -1638,6 +1687,7 @@ function callBuiltin(
       if (Array.isArray(left) && Array.isArray(right)) {
         checkArrayLength(left, 'concat()')
         checkArrayLength(right, 'concat()')
+        bumpStep(state, left.length + right.length)
         const out = left.concat(right)
         checkArrayLength(out, 'concat()')
         return out
@@ -1654,11 +1704,12 @@ function callBuiltin(
       if (Array.isArray(haystack)) {
         checkArrayLength(haystack, 'contains()')
         for (const item of haystack) {
-          if (valuesEqual(item, needle, 1)) return true
+          if (valuesEqual(item, needle, 1, state)) return true
         }
         return false
       }
       if (typeof haystack === 'string') {
+        bumpStep(state, Math.ceil(haystack.length / 32))
         return haystack.includes(displayString(needle, 'contains()'))
       }
       if (haystack !== null && typeof haystack === 'object') {
@@ -1729,6 +1780,7 @@ function callBuiltin(
       const limit = EXPRESSION_LIMITS.maxRangeLength
       if (step > 0) {
         for (let value = start; value < stop; value += step) {
+          bumpStep(state)
           out.push(value)
           if (out.length > limit) {
             throw expressionError(
@@ -1739,6 +1791,7 @@ function callBuiltin(
         }
       } else {
         for (let value = start; value > stop; value += step) {
+          bumpStep(state)
           out.push(value)
           if (out.length > limit) {
             throw expressionError(
@@ -1779,7 +1832,17 @@ function callBuiltin(
           'replace() needs a non-empty search string',
         )
       }
-      return checkString(text.split(find).join(replacement), 'replace()')
+      bumpStep(state, Math.ceil(text.length / 32))
+      const parts = text.split(find)
+      const count = parts.length - 1
+      const size = text.length + count * (replacement.length - find.length)
+      if (size > EXPRESSION_LIMITS.maxStringLength)
+        throw expressionError(
+          'budget_exceeded',
+          'replace() would exceed the string length budget',
+        )
+      bumpStep(state, count + Math.ceil(size / 32))
+      return parts.join(replacement)
     }
     case 'padStart':
     case 'padEnd': {
@@ -1799,6 +1862,7 @@ function callBuiltin(
         )
       }
       if (length <= text.length) return text
+      bumpStep(state, Math.ceil((length - text.length) / fill.length))
       let padding = ''
       while (padding.length + fill.length <= length - text.length) {
         padding += fill
@@ -1862,11 +1926,15 @@ function callBuiltin(
  * arrays and a bounded total node count. Runs iteratively so a deep result can
  * never overflow the stack.
  */
-function assertResultLimits(root: ExpressionValue): void {
+function assertResultLimits(
+  root: ExpressionValue,
+  options: ExpressionEvaluationOptions,
+): void {
   const pending: Array<ExpressionValue> = [root]
   let visited = 0
   while (pending.length > 0) {
     const value = pending.pop()
+    takeExpressionWork(options, 1)
     visited += 1
     if (visited > EXPRESSION_LIMITS.maxResultNodes) {
       throw expressionError(
@@ -1891,6 +1959,12 @@ function assertResultLimits(root: ExpressionValue): void {
       continue
     }
     if (typeof value === 'string') {
+      takeExpressionWork(
+        options,
+        Math.ceil(
+          Math.min(value.length, EXPRESSION_LIMITS.maxStringLength) / 64,
+        ),
+      )
       if (value.length > EXPRESSION_LIMITS.maxStringLength) {
         throw expressionError(
           'budget_exceeded',
@@ -2046,19 +2120,24 @@ function getExpressionDiagnostic(error: unknown): ExpressionDiagnostic {
 export function evaluateExpression(
   source: string,
   variables?: Record<string, ExpressionValue>,
+  options: ExpressionEvaluationOptions = {},
 ): ExpressionValue {
+  if (typeof source === 'string')
+    takeExpressionWork(
+      options,
+      Math.ceil(
+        Math.min(source.length, EXPRESSION_LIMITS.maxSourceLength) / 16,
+      ),
+    )
   const ast = readExpression(source)
-  const state: EvaluationState = {
-    steps: 0,
-    variables: variables ?? {},
-  }
+  const state: EvaluationState = { steps: 0, options }
   const value = evaluateNode(
     ast,
     state,
-    { values: state.variables, parent: null },
+    { values: variables ?? {}, parent: null },
     1,
   )
-  assertResultLimits(value)
+  assertResultLimits(value, options)
   return value
 }
 
@@ -2066,9 +2145,10 @@ export function evaluateExpression(
 export function tryEvaluateExpression(
   source: string,
   variables?: Record<string, ExpressionValue>,
+  options?: ExpressionEvaluationOptions,
 ): ExpressionEvaluationResult {
   try {
-    return { ok: true, value: evaluateExpression(source, variables) }
+    return { ok: true, value: evaluateExpression(source, variables, options) }
   } catch (error) {
     const diagnostic = getExpressionDiagnostic(error)
     return { ok: false, error: diagnostic.message, diagnostic }

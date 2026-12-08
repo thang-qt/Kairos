@@ -397,7 +397,7 @@ describe('splitAssistantText', function () {
         path: '/elements/root',
         value: { type: 'Stack', props: {}, children: names },
       }),
-      ...names.map(function patch(name) {
+      ...names.map(function patch(name, index) {
         return JSON.stringify({
           op: 'add',
           path: '/elements/' + name,
@@ -405,7 +405,7 @@ describe('splitAssistantText', function () {
             type: 'Metric',
             props: {
               label: name,
-              value: { $computed: 'expr', args: { source: '1' } },
+              value: { $computed: 'expr', args: { source: String(index) } },
             },
             children: [],
           },
@@ -672,5 +672,62 @@ describe('compact GenUI fences', function () {
     expect(visible.hasSpec).toBe(false)
     expect(proseOf(visible)).toContain(first)
     expect(mayContainSpec(opener)).toBe(true)
+  })
+})
+
+describe('logical lines across provider content parts', function () {
+  const markdown =
+    'Ordinary prose.\n````markdown\n```genui\n<Example/>\n```\n````\n'
+  const compact =
+    '```genui\n<Interface><Metric label="Area" value={4}/></Interface>\n```\n'
+  const baseline = fence([rootPatch, cardPatch])
+  const body = `${markdown}${compact}Middle.\n${baseline}\nAfter.`
+
+  function comparable(result: SplitAssistantTextResult) {
+    return {
+      ...result,
+      segments: result.segments.map(function withoutAnchor(segment) {
+        return { ...segment, part: 0 }
+      }),
+    }
+  }
+
+  it('gives byte-split provider items the same spec revisions, prose and Markdown as one-shot', function () {
+    const oneShot = comparable(splitAssistantText([body]))
+    for (let cut = 1; cut < body.length; cut += 1) {
+      expect(
+        comparable(
+          splitAssistantText([body.slice(0, cut), '', body.slice(cut)]),
+        ),
+      ).toEqual(oneShot)
+    }
+    const streaming = createSpecSplitter()
+    const chunks: string[] = []
+    const expectedProse = proseOf(oneShot)
+    for (const char of body.split('')) {
+      chunks.push('', char)
+      const prefix = streaming.split(chunks)
+      expect(proseOf(prefix)).not.toContain('label="Area"')
+      expect(expectedProse.startsWith(proseOf(prefix).trimEnd())).toBe(true)
+    }
+    expect(comparable(streaming.split(chunks, true))).toEqual(oneShot)
+  })
+
+  it('does not classify an apparent reserved prefix or closer until the logical line is confirmed', function () {
+    const notReserved = [
+      'Intro.\n```genui',
+      '-example\n```spec\nordinary code\n``',
+      '`\n```gen',
+      'ui\n<Interface><Metric label="A" value={2}/></Interface>\n```',
+      'suffix\nnot visible raw protocol\n``',
+      '`\nAfter.',
+    ]
+    const result = splitAssistantText(notReserved)
+    expect(blocks(result)).toHaveLength(1)
+    expect(proseOf(result)).toContain(
+      '```genui-example\n```spec\nordinary code',
+    )
+    expect(proseOf(result)).not.toContain('not visible raw protocol')
+    expect(proseOf(result)).toContain('After.')
   })
 })
