@@ -1,4 +1,12 @@
 import { useEffect, useState } from 'react'
+import {
+  Copy01Icon,
+  SourceCodeIcon,
+  Tick02Icon,
+  ViewIcon,
+} from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { Button } from '@/components/ui/button'
 import { useResolvedTheme } from '@/app/preferences/app-preferences'
 import { CodeBlock } from './code-block'
 import { MERMAID_LIMITS } from './mermaid-limits'
@@ -109,6 +117,34 @@ function scheduleDiagram(
 
 function MermaidBlock({ source }: { source: string }) {
   const theme = useResolvedTheme()
+  const [showSource, setShowSource] = useState(false)
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>(
+    'idle',
+  )
+
+  useEffect(
+    function resetCopyFeedback() {
+      if (copyStatus === 'idle') return
+      const timeout = window.setTimeout(function resetCopyStatus() {
+        setCopyStatus('idle')
+      }, 1600)
+      return () => window.clearTimeout(timeout)
+    },
+    [copyStatus],
+  )
+
+  async function copySource() {
+    try {
+      await navigator.clipboard.writeText(source)
+      setCopyStatus('copied')
+    } catch {
+      setCopyStatus('failed')
+    }
+  }
+
+  function toggleSource() {
+    setShowSource(!showSource)
+  }
   const [rendered, setRendered] = useState<{
     source: string
     theme: string
@@ -143,19 +179,61 @@ function MermaidBlock({ source }: { source: string }) {
   }
 
   return (
-    <figure className="min-w-0 rounded-lg border border-primary-200 p-3">
-      <img
-        alt={image.alt}
-        className="mx-auto block h-auto max-w-full"
-        decoding="async"
-        height={image.height}
-        src={image.url}
-        width={image.width}
-      />
-      <details className="mt-2 min-w-0 text-sm text-primary-700">
-        <summary className="mb-2 cursor-pointer">Mermaid source</summary>
-        {code}
-      </details>
+    <figure className="relative min-w-0 rounded-lg border border-primary-200 p-3 pt-12">
+      <div
+        aria-label="Mermaid diagram controls"
+        role="group"
+        className="absolute end-2 top-2 z-10 flex items-center rounded-lg border border-primary-200 bg-primary-50 p-0.5 shadow-sm"
+      >
+        <Button
+          aria-label="Copy Mermaid source"
+          title={copyStatus === 'copied' ? 'Copied' : 'Copy Mermaid source'}
+          variant="ghost"
+          size="icon-sm"
+          onClick={copySource}
+        >
+          <HugeiconsIcon
+            aria-hidden="true"
+            icon={copyStatus === 'copied' ? Tick02Icon : Copy01Icon}
+            size={20}
+            strokeWidth={1.5}
+          />
+        </Button>
+        <Button
+          aria-label="Show Mermaid source"
+          aria-pressed={showSource}
+          title={showSource ? 'Show diagram' : 'Show Mermaid source'}
+          variant="ghost"
+          size="icon-sm"
+          onClick={toggleSource}
+        >
+          <HugeiconsIcon
+            aria-hidden="true"
+            icon={showSource ? ViewIcon : SourceCodeIcon}
+            size={20}
+            strokeWidth={1.5}
+          />
+        </Button>
+      </div>
+      <span className="sr-only" role="status">
+        {copyStatus === 'copied'
+          ? 'Mermaid source copied.'
+          : copyStatus === 'failed'
+            ? 'Could not copy Mermaid source.'
+            : ''}
+      </span>
+      {showSource ? (
+        <CodeBlock content={source} language="mermaid" hideHeader />
+      ) : (
+        <img
+          alt={image.alt}
+          className="mx-auto block h-auto max-w-full"
+          decoding="async"
+          height={image.height}
+          src={image.url}
+          width={image.width}
+        />
+      )}
     </figure>
   )
 }

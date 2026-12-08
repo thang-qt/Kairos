@@ -2,7 +2,7 @@
 
 Kairos draws completed `mermaid` code fences with [Pele](https://pele.run/).
 Streaming, invalid, unsupported, or over-limit diagrams stay as copyable code.
-To inspect or copy a rendered diagram's code, expand **Mermaid source**.
+Use the floating controls at the top right to copy the Mermaid source or switch between the diagram and code. The chat system prompt tells the model to use Mermaid when a static diagram helps.
 
 Pele runs in a bounded worker, not in the main chat thread. Kairos disables
 diagram links and external images, and loads the result as an SVG image rather
