@@ -1,4 +1,4 @@
-import { Children, isValidElement, memo, useMemo } from 'react'
+import { Children, Suspense, isValidElement, lazy, memo, useMemo } from 'react'
 import { createMathPlugin } from '@streamdown/math'
 import 'katex/dist/katex.min.css'
 import { Streamdown } from 'streamdown'
@@ -7,6 +7,11 @@ import { CodeBlock } from './code-block'
 import { remarkMathWithBoundaries } from './remark-math-with-boundaries'
 import type { ComponentProps, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+
+const MermaidBlock = lazy(async function loadMermaidBlock() {
+  const module = await import('./mermaid-block')
+  return { default: module.MermaidBlock }
+})
 
 export type MarkdownProps = {
   children: string
@@ -307,13 +312,21 @@ function MarkdownComponent({
       const codeProps = codePropsFromPreChildren(children)
       if (!codeProps) return <pre>{children}</pre>
 
-      return (
+      const content = textFromNode(codeProps.children)
+      const language = extractLanguage(codeProps.className)
+      const code = (
         <CodeBlock
-          content={textFromNode(codeProps.children)}
-          language={extractLanguage(codeProps.className)}
+          content={content}
+          language={language}
           className="w-full"
           streaming={streaming}
         />
+      )
+      if (language.toLowerCase() !== 'mermaid' || streaming) return code
+      return (
+        <Suspense fallback={code}>
+          <MermaidBlock source={content} />
+        </Suspense>
       )
     }
     return {
@@ -330,6 +343,8 @@ function MarkdownComponent({
     <Streamdown
       className={cn('flex flex-col gap-2', className)}
       components={markdownComponents}
+      // Streamdown memoizes unchanged text, including the last done event.
+      isAnimating={streaming}
       plugins={STREAMDOWN_PLUGINS}
     >
       {prepareMarkdown(children)}

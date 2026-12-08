@@ -41,6 +41,16 @@ describe('Markdown', function () {
     expect(html).toContain('const answer = 42')
   })
 
+  it('keeps streaming Mermaid fences as copyable source', function () {
+    const html = renderToStaticMarkup(
+      <Markdown streaming>{'```mermaid\nflowchart LR\n  A --> B'}</Markdown>,
+    )
+
+    expect(html).toContain('flowchart LR')
+    expect(html).toContain('Copy')
+    expect(html).not.toContain('<img')
+  })
+
   it('renders LaTeX inline and display delimiters as math', function () {
     const html = renderToStaticMarkup(
       <Markdown>{String.raw`Inline: \(x^2 + y^2\)
