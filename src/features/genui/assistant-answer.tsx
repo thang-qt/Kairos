@@ -24,27 +24,39 @@ const GenUIBlock = memo(function GenUIBlock({
   block: SpecBlock
   streaming: boolean
 }) {
-  if (block.overflow) {
-    return (
-      <div className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600">
-        Part of this answer could not be displayed.
-      </div>
-    )
-  }
-  if (!block.spec) return null
+  const spec = block.overflow ? null : block.spec
+  const diagnostics = block.diagnostics
+  if (!spec && !block.overflow && diagnostics.length === 0) return null
   return (
     <div data-genui-root className="w-full max-w-[1200px]">
-      <Suspense
-        fallback={
-          <div className="h-24 w-full animate-pulse rounded-xl bg-primary-100" />
-        }
-      >
-        <GenUIRenderer
-          spec={block.spec}
-          revision={block.revision}
-          loading={streaming}
-        />
-      </Suspense>
+      {spec && (
+        <Suspense
+          fallback={
+            <div className="h-24 w-full animate-pulse rounded-xl bg-primary-100" />
+          }
+        >
+          <GenUIRenderer
+            spec={spec}
+            revision={block.revision}
+            loading={streaming}
+          />
+        </Suspense>
+      )}
+      {(block.overflow || diagnostics.length > 0) && (
+        <div
+          role="status"
+          data-genui-block-diagnostic={
+            block.overflow
+              ? 'budget_exceeded'
+              : diagnostics.map((issue) => issue.code).join(',')
+          }
+          className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600"
+        >
+          {spec
+            ? 'Some parts of this interface could not be displayed.'
+            : 'This generated interface could not be displayed.'}
+        </div>
+      )}
     </div>
   )
 })
@@ -64,10 +76,8 @@ export type AssistantAnswerProps = {
  *
  * When no spec is present the output is identical to plain per-part Markdown
  * rendering. When a spec is present, prose and the generated UI are interleaved
- * in document order; the merged spec renders once at the position of the first
- * patch and updates in place as more patches stream in. If the spec is
- * malformed or oversized, the raw text (fences included) is rendered instead,
- * so nothing is ever lost.
+ * in document order. Each block keeps its own state as patches stream in.
+ * Completed blocks can show a diagnostic without hiding their valid content.
  */
 export function AssistantAnswer({
   parts,

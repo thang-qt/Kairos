@@ -105,7 +105,10 @@ class GenUIErrorBoundary extends Component<
   override render() {
     if (this.state.failed) {
       return (
-        <div className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600">
+        <div
+          data-genui-block-diagnostic="renderer_error"
+          className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600"
+        >
           This generated interface could not be rendered.
         </div>
       )
@@ -163,7 +166,10 @@ export function GenUIRenderer({
             loading={loading}
           />
         ) : (
-          <div className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600">
+          <div
+            data-genui-block-diagnostic="budget_exceeded"
+            className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600"
+          >
             This generated interface exceeds its rendering limit.
           </div>
         )}

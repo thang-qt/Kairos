@@ -245,12 +245,46 @@ show up before newline/end-of-stream. The smoke case also checks no horizontal
 overflow and that substantive UI paints before the stream finishes (two
 animation frames after a visible, non-skeleton widget is observed).
 
+The same browser runner can drive actual generated recordings, not only the
+synthetic smoke case. For example:
+
+```bash
+node scripts/genui-eval/browser.mjs /path/to/baseline /path/to/candidate \
+  --only calc-mortgage-payment,calc-savings-goal,conv-data-sizes,dash-revenue-region \
+  --out /tmp/genui-behavior
+```
+
+The mortgage and savings oracles change the real sliders and compare displayed
+outputs before and after the edits with independent amortization and future-value
+formulas. The storage oracle edits the amount, switches GB/GiB through the actual
+select, and checks both directions against byte counts. The revenue oracle checks the
+displayed €5.50M total and uses the visible numeric axis to check the labeled SVG bar values against the four
+supplied figures; it does not expect input controls on a static dashboard.
+Missing controls/results and malformed or incorrect output are failures, not
+passes inferred from JSON. These are intentionally prompt-specific checks, not
+a general judge. `behaviorAudit` records expected and observed values and is
+separate from parser equivalence; use `--require-behavior` to fail the run if an
+applicable generated-answer oracle fails.
+
 `browser-report.json` records DOM equivalence, viewport overflow, runtime
-errors and first-visible latency. Default latency is **local replay**, not
-provider inference latency. An opt-in `--recorded-timing` replay uses text
-delta offsets/timestamps from live recordings to preserve recorded delivery
-pace. That adds runtime roughly equal to the recorded generations and is still
-not a browser measurement of the original network session.
+errors and three distinct paint milestones:
+
+- **First rendered component**: a non-skeleton, non-diagnostic GenUI component
+  (a heading counts here).
+- **First meaningful visualization/result**: a populated metric, nonempty table
+  row, meter, meaningful diagram, or actual painted chart mark; headings,
+  diagnostics and loading/empty placeholders do not count.
+- **First usable interaction**: a visible, enabled control coexists with a
+  meaningful result in the same block. This is an affordance timing proxy;
+  the prompt-specific browser actions separately verify whether it changes
+  the answer correctly. An input by itself does not count.
+
+The staged smoke case confirms that a refused widget and a heading with a
+disabled control cannot trigger later milestones. Default latency is **local
+replay**, not provider inference latency. An opt-in `--recorded-timing` replay
+uses text delta offsets/timestamps from live recordings to preserve recorded
+delivery pace. That adds runtime roughly equal to the recorded generations and
+is still not a browser measurement of the original network session.
 
 Review only the `blind/` directory (random labels, user prompt, desktop and
 mobile screenshots). Keep `blind-key.json` with the experiment operator until

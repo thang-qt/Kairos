@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AssistantAnswer } from './assistant-answer'
+import { recordedGenUIRegressions } from './recorded-genui-regressions'
 import { useGenUIStore } from './genui-actions'
 import type { MessageContent } from '../chat/types'
 
@@ -46,6 +47,7 @@ const secondSpecFence = [
 
 describe('AssistantAnswer', function () {
   afterEach(function () {
+    cleanup()
     useGenUIStore.getState().setEnabled(true)
     prefMocks.genuiPrefEnabled = true
   })
@@ -174,6 +176,102 @@ describe('AssistantAnswer', function () {
     expect(view.container.textContent).not.toContain('"op":"add"')
     view.unmount()
   })
+
+  it.each([
+    ['mortgage', 'Monthly payment', 'Interest rate (%)'],
+    ['savings', 'Monthly deposit', 'Target amount ($)'],
+  ] as const)(
+    'diagnoses recorded %s math and malformed patches on close',
+    async function (key, label, sliderLabel) {
+      const fixture = recordedGenUIRegressions[key]
+      const indexes = new Set([0])
+      const partial = fixture.slice(0, -1).join('\n') + '\n'
+      const view = render(
+        <AssistantAnswer
+          parts={[textPart(partial)]}
+          answerIndexes={indexes}
+          streaming
+        />,
+      )
+      await screen.findByText(label, {}, { timeout: 10000 })
+      const slider = screen.getByRole('slider', { name: sliderLabel })
+      expect(
+        view.container.querySelector('[data-genui-block-diagnostic]'),
+      ).toBeNull()
+      view.rerender(
+        <AssistantAnswer
+          parts={[textPart(fixture.join('\n'))]}
+          answerIndexes={indexes}
+          streaming={false}
+        />,
+      )
+      const notice = view.container.querySelector(
+        '[data-genui-block-diagnostic]',
+      )
+      expect(
+        notice?.getAttribute('data-genui-block-diagnostic')?.split(','),
+      ).toContain('malformed_patch')
+      expect(
+        screen
+          .getByText(label)
+          .closest('[data-genui-metric]')
+          ?.querySelector('[data-genui-unavailable]'),
+      ).not.toBeNull()
+      expect(screen.getByRole('slider', { name: sliderLabel })).toBe(slider)
+      view.unmount()
+    },
+    30000,
+  )
+
+  it('shows explicit unavailable values for the recorded GB/GiB expression stored as raw state', async function () {
+    const view = render(
+      <AssistantAnswer
+        parts={[textPart(recordedGenUIRegressions.converter.join('\n'))]}
+        answerIndexes={new Set([0])}
+        streaming={false}
+      />,
+    )
+    await waitFor(
+      () => {
+        expect(
+          view.container.querySelectorAll(
+            '[data-genui-metric] [data-genui-unavailable]',
+          ),
+        ).toHaveLength(4)
+      },
+      { timeout: 10000 },
+    )
+    expect(screen.getAllByText('Value unavailable')).toHaveLength(4)
+    view.unmount()
+  }, 30000)
+
+  it('does not inherit seeded state from the first recorded revenue block', async function () {
+    const view = render(
+      <AssistantAnswer
+        parts={[textPart(recordedGenUIRegressions.revenue.join('\n'))]}
+        answerIndexes={new Set([0])}
+        streaming={false}
+      />,
+    )
+    await screen.findByText('Total Q3 revenue', {}, { timeout: 10000 })
+    const [first, second] = Array.from(
+      view.container.querySelectorAll('[data-genui-root]'),
+    )
+    expect(first?.textContent).toContain('Q3 actuals')
+    expect(first?.querySelector('[data-genui-block-diagnostic]')).toBeNull()
+    expect(
+      second?.querySelectorAll(
+        '[data-genui-metric] [data-genui-unavailable="missing_state"]',
+      ),
+    ).toHaveLength(3)
+    expect(
+      second
+        ?.querySelector('[data-genui-block-diagnostic]')
+        ?.getAttribute('data-genui-block-diagnostic')
+        ?.split(','),
+    ).toContain('missing_state')
+    view.unmount()
+  }, 30000)
 
   it('renders multiple answer parts in order', function () {
     const parts = [textPart('First'), textPart('Second')]

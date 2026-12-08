@@ -9,6 +9,7 @@ import {
   EVAL_DIR,
   FIXTURES_DIR,
   listFilesRecursive,
+  listFlag,
   parseCliArgs,
   readJsonFile,
 } from './lib/common.mjs'
@@ -17,7 +18,9 @@ import {
   beforeText,
   interactivePrefix,
   streamedState,
+  timingStages,
 } from './browser/smoke.mjs'
+import { assessBehavior } from './browser/oracles.mjs'
 
 const require = createRequire(import.meta.url)
 const { flags, positional } = parseCliArgs(process.argv.slice(2))
@@ -91,11 +94,19 @@ async function recordings() {
     )
   }
   const records = []
+  const only = new Set(listFlag(flags.only))
   for (const file of files) {
     const record = await readJsonFile(file)
-    if (record.id && !record.error && typeof record.text === 'string')
+    if (
+      record.id &&
+      (!only.size || only.has(record.id)) &&
+      !record.error &&
+      typeof record.text === 'string'
+    )
       records.push(record)
   }
+  if (only.size && !records.length)
+    throw new Error('No eligible recordings match --only')
   return records
 }
 
@@ -149,6 +160,7 @@ async function replay(page, chunks, finish = true, waitUntilMs) {
 
 async function snapshot(page) {
   return page.evaluate(async () => {
+    await window.genuiEval.ensureMarkup()
     await document.fonts.ready
     await new Promise((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(resolve)),
@@ -230,7 +242,7 @@ async function smoke(browser, url, profile) {
     await principal.press('ArrowRight')
     await assertTotal(80)
     await page.waitForFunction(
-      () => window.genuiEval.stats().firstVisibleMs !== null,
+      () => window.genuiEval.stats().firstUsableInteractionMs !== null,
     )
     const footerPrefix = afterText.slice(0, 26)
     await page.evaluate(
@@ -267,10 +279,17 @@ async function smoke(browser, url, profile) {
     assert.ok(
       result.text.includes(beforeText) && result.text.includes(afterText),
     )
-    assert.ok(
-      result.stats.firstVisibleMs < result.stats.streamEndedMs,
-      'first rendered widget must precede EOS',
-    )
+    for (const milestone of [
+      'firstRenderedComponentMs',
+      'firstMeaningfulVisualizationMs',
+      'firstUsableInteractionMs',
+    ]) {
+      assert.ok(
+        result.stats[milestone] !== null &&
+          result.stats[milestone] < result.stats.streamEndedMs,
+        `${milestone} must precede EOS in the staged fixture`,
+      )
+    }
     assert.equal(result.widgetCount, 1)
     assert.equal(result.overflowPx, 0)
     assert.deepEqual(errors, [])
@@ -283,6 +302,51 @@ async function smoke(browser, url, profile) {
     if (process.env.GENUI_EVAL_DEBUG)
       console.error(await page.locator('#root').innerText(), errors)
     throw error
+  } finally {
+    await context.close()
+  }
+}
+
+async function timingSmoke(browser, url, profile) {
+  const { context, page, errors } = await openPage(browser, url, profile)
+  async function append(text) {
+    return page.evaluate(async (delta) => {
+      window.genuiEval.push(delta)
+      await new Promise((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+      )
+      return window.genuiEval.stats()
+    }, text)
+  }
+  try {
+    await page.evaluate(() => window.genuiEval.start())
+    const refused = await append(timingStages.refused)
+    assert.equal(refused.firstMeaningfulVisualizationMs, null)
+    assert.equal(refused.firstUsableInteractionMs, null)
+    await append(timingStages.heading)
+    await page
+      .getByRole('heading', { name: 'Staged timing probe' })
+      .waitFor({ timeout: 5000 })
+    await page.waitForFunction(
+      () => window.genuiEval.stats().firstRenderedComponentMs !== null,
+    )
+    const heading = await append('')
+    assert.equal(heading.firstMeaningfulVisualizationMs, null)
+    assert.equal(heading.firstUsableInteractionMs, null)
+    const data = await append(timingStages.data)
+    assert.ok(
+      data.firstMeaningfulVisualizationMs > heading.firstRenderedComponentMs,
+    )
+    assert.equal(data.firstUsableInteractionMs, null)
+    const enabled = await append(timingStages.enabled)
+    assert.ok(
+      enabled.firstUsableInteractionMs > data.firstMeaningfulVisualizationMs,
+    )
+    await page.evaluate(() => window.genuiEval.finish())
+    assert.deepEqual(errors, [])
+    return page.evaluate(() => window.genuiEval.stats())
   } finally {
     await context.close()
   }
@@ -346,8 +410,13 @@ async function assessRecording(browser, url, profile, candidate, blindId) {
           ? path.join(output, 'blind', image)
           : undefined,
       )
+      const behaviorAudit =
+        replayPlan.kind === 'random'
+          ? await assessBehavior(page, candidate)
+          : null
       results[replayPlan.kind] = {
         ...result,
+        ...(behaviorAudit ? { behaviorAudit } : {}),
         errors,
         ...(replayPlan.kind === 'random' ? { screenshot: image } : {}),
       }
@@ -389,7 +458,7 @@ async function assessRecording(browser, url, profile, candidate, blindId) {
 async function main() {
   if (flags.help) {
     console.log(
-      'Usage: node scripts/genui-eval/browser.mjs [recording-directory ...] [--out directory] [--smoke-only] [--recorded-timing]',
+      'Usage: node scripts/genui-eval/browser.mjs [recording-directory ...] [--out directory] [--only id,id] [--smoke-only] [--recorded-timing] [--require-behavior]',
     )
     return
   }
@@ -412,8 +481,12 @@ async function main() {
       headless: true,
     })
     const smokeResults = {}
-    for (const profile of profiles)
-      smokeResults[profile.name] = await smoke(browser, url, profile)
+    for (const profile of profiles) {
+      smokeResults[profile.name] = {
+        ...(await smoke(browser, url, profile)),
+        milestoneTransitions: await timingSmoke(browser, url, profile),
+      }
+    }
     const randomized = cases
       .map((candidate) => ({ id: randomUUID().slice(0, 12), candidate }))
       .sort((a, b) => a.id.localeCompare(b.id))
@@ -473,10 +546,16 @@ async function main() {
           result.fixtureChartAudit === false,
       ),
     )
+    const audited = results
+      .flatMap((record) => Object.values(record.viewports))
+      .map((viewport) => viewport.behaviorAudit)
+      .filter(Boolean)
+    const behaviorFailures = audited.filter((audit) => !audit.pass).length
     console.log(
-      `Chromium: interaction, arithmetic, pre-EOS paint, state preservation and viewport checks passed on ${profiles.length} viewports; ${results.length} recordings replayed; ${mismatches.length} boundary or browser errors. Artifacts: ${output}`,
+      `Chromium: synthetic interaction, arithmetic, pre-EOS paint, state preservation and viewport checks passed on ${profiles.length} viewports; ${results.length} recordings replayed; ${mismatches.length} boundary or browser errors; ${audited.length - behaviorFailures}/${audited.length} generated viewport behavior audits passed. Artifacts: ${output}`,
     )
-    if (mismatches.length) process.exitCode = 1
+    if (mismatches.length || (flags['require-behavior'] && behaviorFailures))
+      process.exitCode = 1
   } finally {
     await browser?.close()
     await server.close()

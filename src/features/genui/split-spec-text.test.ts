@@ -276,7 +276,163 @@ describe('splitAssistantText', function () {
       fence(['{"op":"add","path":"/root","value":"missing"}']),
     ])
     expect(result.overflow).toBe(false)
-    expect(blocks(result)).toHaveLength(0)
+    const [block] = blocks(result)
+    expect(block?.spec).toBeNull()
+    expect(block?.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'missing_root' }),
+    )
+  })
+
+  it('does not diagnose incomplete streaming state, and validates only once at close', function () {
+    const splitter = createSpecSplitter()
+    const prefix = `\`\`\`spec\n${rootPatch}\n{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"children":["metric"]}}\n`
+    const [before] = blocks(splitter.split([prefix]))
+    expect(before?.streaming).toBe(true)
+    expect(before?.diagnostics).toEqual([])
+    const completed =
+      prefix +
+      '{"op":"add","path":"/elements/metric","value":{"type":"Metric","props":{"label":"Payment","value":{"$state":"/amount"}},"children":[]}}\n{"op":"add","path":"/state/amount","value":2572}\n```\n'
+    const [after] = blocks(splitter.split([completed]))
+    expect(after?.streaming).toBe(false)
+    expect(after?.id).toBe(before?.id)
+    expect(after?.diagnostics).toEqual([])
+    const [unchanged] = blocks(
+      splitter.split([completed + 'And here is the explanation.']),
+    )
+    expect(unchanged).toBe(after)
+  })
+
+  it('reports malformed patches and missing children without dropping the good block', function () {
+    const patch =
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"children":["monthly","remaining"]}}'
+    const monthly =
+      '{"op":"add","path":"/elements/monthly","value":{"type":"Metric","props":{"label":"Monthly payment","value":{"$computed":"expr","args":{"source":"1 + )"}}},"children":[]}}'
+    const malformed = '{"op":"add","path":"/elements/remaining","value":'
+    const text = fence([rootPatch, patch, monthly, malformed])
+    const [block] = blocks(splitAssistantText([text]))
+    expect(block?.spec?.elements.monthly).toBeDefined()
+    expect(block?.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'malformed_patch', line: 4 }),
+        expect.objectContaining({ code: 'missing_child', elementKey: 'root' }),
+        expect.objectContaining({
+          code: 'invalid_syntax',
+          elementKey: 'monthly',
+          prop: 'value',
+        }),
+      ]),
+    )
+  })
+
+  it('does not let the revenue dashboard second fence borrow state from the first', function () {
+    const metric =
+      '{"op":"add","path":"/elements/root","value":{"type":"Metric","props":{"label":"Q3 total","value":{"$computed":"sum","args":{"values":{"$state":"/regions"}}}},"children":[]}}'
+    const first = fence([
+      rootPatch,
+      metric,
+      '{"op":"add","path":"/state/regions","value":[2.05,1.42,1.17,0.86]}',
+    ])
+    const second = fence([rootPatch, metric])
+    const [ready, missing] = blocks(splitAssistantText([first + '\n' + second]))
+    expect(ready?.diagnostics).toEqual([])
+    expect(missing?.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'missing_state',
+        elementKey: 'root',
+        prop: 'value',
+      }),
+    )
+  })
+
+  it('diagnoses a GB/GiB computed object stored literally in state', function () {
+    const metric =
+      '{"op":"add","path":"/elements/root","value":{"type":"Metric","props":{"label":"GiB","value":{"$computed":"expr","args":{"source":"bytes / 1073741824","bytes":{"$state":"/bytes"}}}},"children":[]}}'
+    const invalidState =
+      '{"op":"add","path":"/state/bytes","value":{"$computed":"expr","args":{"source":"500 * 1000000000"}}}'
+    const [block] = blocks(
+      splitAssistantText([fence([rootPatch, metric, invalidState])]),
+    )
+    expect(block?.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'invalid_state_value',
+        elementKey: 'root',
+        prop: 'value',
+      }),
+    )
+  })
+
+  it('checks resolved types, component properties, and two-way state bindings', function () {
+    const patch =
+      '{"op":"add","path":"/elements/root","value":{"type":"Slider","props":{"label":"Amount","value":{"$bindState":"/amount"},"min":{"$computed":"expr","args":{"source":"[1, 2]"}},"max":100,"unknownProp":true},"children":[]}}'
+    const [block] = blocks(splitAssistantText([fence([rootPatch, patch])]))
+    expect(block?.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'unknown_property',
+          prop: 'unknownProp',
+        }),
+        expect.objectContaining({ code: 'invalid_value', prop: 'min' }),
+        expect.objectContaining({ code: 'missing_state', prop: 'value' }),
+      ]),
+    )
+  })
+
+  it('resolves sampled repeat bindings without warning on omitted nullable chart props', function () {
+    const lines = [
+      rootPatch,
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"repeat":{"statePath":"/items"},"children":["chart"]}}',
+      '{"op":"add","path":"/elements/chart","value":{"type":"LineChart","props":{"data":{"$item":"rows"},"xKey":"x","series":[{"key":"y"}]},"children":[]}}',
+      '{"op":"add","path":"/state/items","value":[{"rows":[{"x":1,"y":2}]}]}',
+    ]
+    const [block] = blocks(splitAssistantText([fence(lines)]))
+    expect(block?.diagnostics).toEqual([])
+  })
+
+  it('bounds total completed-block expression checks', function () {
+    const names = Array.from({ length: 140 }, (_, index) => `metric-${index}`)
+    const lines = [
+      rootPatch,
+      JSON.stringify({
+        op: 'add',
+        path: '/elements/root',
+        value: { type: 'Stack', props: {}, children: names },
+      }),
+      ...names.map(function patch(name) {
+        return JSON.stringify({
+          op: 'add',
+          path: '/elements/' + name,
+          value: {
+            type: 'Metric',
+            props: {
+              label: name,
+              value: { $computed: 'expr', args: { source: '1' } },
+            },
+            children: [],
+          },
+        })
+      }),
+    ]
+    const [block] = blocks(splitAssistantText([fence(lines)]))
+    expect(block?.overflow).toBe(false)
+    expect(block?.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'validation_budget' }),
+    )
+  })
+
+  it('lets a temporarily invalid repeat state resolve before the block closes', function () {
+    const splitter = createSpecSplitter()
+    const root =
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"repeat":{"statePath":"/rows"},"children":[]}}'
+    const prefix =
+      '```spec\n' +
+      [rootPatch, root, '{"op":"add","path":"/state/rows","value":1}'].join(
+        '\n',
+      ) +
+      '\n'
+    expect(blocks(splitter.split([prefix]))[0]?.overflow).toBe(false)
+    const finished =
+      prefix + '{"op":"replace","path":"/state/rows","value":[]}\n```\n'
+    expect(blocks(splitter.split([finished]))[0]?.diagnostics).toEqual([])
   })
 
   it('rejects a cyclic element graph', function () {

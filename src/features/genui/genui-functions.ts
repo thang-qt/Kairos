@@ -2,6 +2,8 @@ import type { ComputedFunction } from '@json-render/core'
 import {
   tryEvaluateExpression,
   type ExpressionValue,
+  type ExpressionDiagnostic,
+  type ExpressionEvaluationResult,
 } from './genui-expressions.ts'
 
 /**
@@ -41,27 +43,62 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100
 }
 
+/** Not model-supplied JSON; only the evaluator can create this value. */
+class GenUIExpressionFailure {
+  readonly diagnostic: ExpressionDiagnostic
+
+  constructor(diagnostic: ExpressionDiagnostic) {
+    this.diagnostic = diagnostic
+  }
+}
+
+export function isGenUIExpressionFailure(
+  value: unknown,
+): value is GenUIExpressionFailure {
+  return value instanceof GenUIExpressionFailure
+}
+
+/** The renderer and completed-block validator use the same evaluator. */
+export function evaluateGenUIExpression(
+  args: Record<string, unknown>,
+): ExpressionEvaluationResult {
+  const variables: Record<string, ExpressionValue> = Object.create(null)
+  for (const [key, value] of Object.entries(args)) {
+    if (isGenUIExpressionFailure(value)) {
+      return {
+        ok: false,
+        error: value.diagnostic.message,
+        diagnostic: value.diagnostic,
+      }
+    }
+    if (key !== 'source') variables[key] = value as ExpressionValue
+  }
+  if (typeof args.source !== 'string') {
+    const error = 'expr expects a string source'
+    return {
+      ok: false,
+      error,
+      diagnostic: { code: 'invalid_argument', message: error },
+    }
+  }
+  return tryEvaluateExpression(args.source, variables)
+}
+
 export const genuiComputedFunctions: Record<string, ComputedFunction> = {
   /**
    * General-purpose calculation: evaluates a sandboxed expression against the
    * args bound from state, so a spec can compute anything it can describe
-   * instead of waiting for a named function to exist. On any parse or budget
-   * failure it returns null rather than throwing, which keeps the surrounding
-   * interface renderable.
+   * instead of waiting for a named function to exist. Return a typed failure
+   * as data so one unavailable value does not throw through the renderer.
    *
    * Example: {"$computed":"expr","args":{"source":"v * cos(a) * t",
    * "v":{"$state":"/speed"},"a":{"$state":"/angle"},"t":{"$state":"/time"}}}
    */
-  expr: (args) => {
-    const source = typeof args.source === 'string' ? args.source : ''
-    if (!source) return null
-    const variables: Record<string, ExpressionValue> = {}
-    for (const [key, value] of Object.entries(args)) {
-      if (key === 'source') continue
-      variables[key] = value as ExpressionValue
-    }
-    const result = tryEvaluateExpression(source, variables)
-    return result.ok ? result.value : null
+  expr: function expression(args) {
+    const result = evaluateGenUIExpression(args)
+    return result.ok
+      ? result.value
+      : new GenUIExpressionFailure(result.diagnostic)
   },
   /** Yearly compound-interest projection. rate is a percent (e.g. 5 = 5%). */
   compoundSeries: (args) => {

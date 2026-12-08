@@ -6,6 +6,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react'
+import type { ExpressionDiagnosticCode } from './genui-expressions'
+import { isGenUIExpressionFailure } from './genui-functions'
 import { defineRegistry, useBoundProp } from '@json-render/react'
 import {
   Area,
@@ -160,6 +162,58 @@ function asText(value: unknown): string {
   if (typeof value === 'number' || typeof value === 'boolean')
     return String(value)
   return ''
+}
+
+const unavailableReason: Record<ExpressionDiagnosticCode, string> = {
+  missing_state: 'A required input is missing.',
+  invalid_syntax: 'The calculation formula could not be read.',
+  unsupported_operation: 'The calculation uses an unsupported operation.',
+  invalid_argument:
+    'The calculation received a value of the wrong type or outside its domain.',
+  budget_exceeded: 'The calculation exceeded its limits.',
+}
+
+function GenUIUnavailableValue({
+  code,
+  loading,
+}: {
+  code: ExpressionDiagnosticCode
+  loading?: boolean
+}) {
+  // During a stream the missing inputs or a replacement formula can still arrive.
+  if (loading) return null
+  return (
+    <span
+      className="text-xs font-normal text-primary-600"
+      data-genui-unavailable={code}
+      title={unavailableReason[code]}
+    >
+      Value unavailable
+    </span>
+  )
+}
+
+function findExpressionFailure(
+  value: unknown,
+): ExpressionDiagnosticCode | null {
+  const pending = [value]
+  let budget = 20_000
+  while (pending.length > 0 && budget-- > 0) {
+    const node = pending.pop()
+    if (isGenUIExpressionFailure(node)) return node.diagnostic.code
+    if (node && typeof node === 'object') {
+      for (const child of Object.values(node)) {
+        if (pending.length >= 20_000) return 'budget_exceeded'
+        pending.push(child)
+      }
+    }
+  }
+  return pending.length ? 'budget_exceeded' : null
+}
+
+function missingValueReason(value: unknown): ExpressionDiagnosticCode {
+  if (isGenUIExpressionFailure(value)) return value.diagnostic.code
+  return value === undefined ? 'missing_state' : 'invalid_argument'
 }
 
 const SVG_TEXT_TAGS = new Set(['text', 'tspan'])
@@ -510,7 +564,14 @@ function baseChartProps(props: ChartProps) {
   return { rows, series }
 }
 
-function useCartesianProps(xKey: string) {
+function chartTickInterval(rowCount: number, targetTicks: number): number {
+  // Recharts' default preserveEnd reads live font/label widths. The first
+  // progressive render may measure a different set than a one-shot mount.
+  // Use a bounded positional stride without changing the scale or data.
+  return Math.max(0, Math.ceil(rowCount / targetTicks) - 1)
+}
+
+function useCartesianProps(xKey: string, rowCount: number) {
   const tickFill = useThemeColor('--color-primary-600')
   const gridStroke = useThemeColor('--color-primary-200')
   const cursorStroke = useThemeColor('--color-primary-300')
@@ -521,6 +582,7 @@ function useCartesianProps(xKey: string) {
     xAxis: (
       <XAxis
         dataKey={xKey}
+        interval={chartTickInterval(rowCount, 6)}
         tickLine={false}
         axisLine={false}
         fontSize={12}
@@ -534,6 +596,7 @@ function useCartesianProps(xKey: string) {
         axisLine={false}
         fontSize={12}
         width={48}
+        interval={0}
         tick={{ fill: tickFill }}
         tickFormatter={(value: number) => String(value)}
       />
@@ -1037,7 +1100,7 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
     },
 
     // -------------------------------------------------------- data display
-    Metric: ({ props }) => {
+    Metric: ({ props, loading }) => {
       const TrendIcon =
         props.trend === 'up'
           ? ArrowUp01Icon
@@ -1046,14 +1109,28 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
             : props.trend === 'flat'
               ? MinusSignIcon
               : null
+      const label = asText(props.label)
+      const validValue =
+        (typeof props.value === 'string' && props.value.trim() !== '') ||
+        (typeof props.value === 'number' && Number.isFinite(props.value))
+      const value = validValue ? asText(props.value) : ''
+      const issue = validValue ? null : missingValueReason(props.value)
       return (
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-xs font-medium text-primary-600">
-            {asText(props.label)}
-          </span>
-          <span className="flex items-center gap-1.5 text-2xl font-medium tabular-nums text-primary-900">
-            {asText(props.value)}
-            {TrendIcon && (
+        <div
+          className="flex min-w-0 flex-col gap-0.5"
+          data-genui-metric={label}
+        >
+          <span className="text-xs font-medium text-primary-600">{label}</span>
+          <span
+            className="flex items-center gap-1.5 text-2xl font-medium tabular-nums text-primary-900"
+            data-genui-metric-value
+          >
+            {issue ? (
+              <GenUIUnavailableValue code={issue} loading={loading} />
+            ) : (
+              value
+            )}
+            {!issue && TrendIcon && (
               <HugeiconsIcon
                 icon={TrendIcon}
                 size={20}
@@ -1070,7 +1147,15 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
         </div>
       )
     },
-    ProgressBar: ({ props }) => {
+    ProgressBar: ({ props, loading }) => {
+      if (typeof props.value !== 'number' || !Number.isFinite(props.value)) {
+        return (
+          <GenUIUnavailableValue
+            code={missingValueReason(props.value)}
+            loading={loading}
+          />
+        )
+      }
       const min = typeof props.min === 'number' ? props.min : 0
       const max = typeof props.max === 'number' ? props.max : 100
       const range = max - min
@@ -1105,7 +1190,7 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
     },
     LineChart: ({ props }) => {
       const { rows, series } = baseChartProps(props)
-      const axis = useCartesianProps(props.xKey)
+      const axis = useCartesianProps(props.xKey, rows.length)
       const palette = useChartPalette()
       return (
         <ChartShell height={props.height}>
@@ -1136,7 +1221,7 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
     },
     AreaChart: ({ props }) => {
       const { rows, series } = baseChartProps(props)
-      const axis = useCartesianProps(props.xKey)
+      const axis = useCartesianProps(props.xKey, rows.length)
       const palette = useChartPalette()
       return (
         <ChartShell height={props.height}>
@@ -1166,7 +1251,7 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
     },
     BarChart: ({ props }) => {
       const { rows, series } = baseChartProps(props)
-      const axis = useCartesianProps(props.xKey)
+      const axis = useCartesianProps(props.xKey, rows.length)
       const palette = useChartPalette()
       const horizontal = props.layout === 'horizontal'
       return (
@@ -1181,6 +1266,7 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
             {horizontal ? (
               <XAxis
                 type="number"
+                interval={0}
                 tickLine={false}
                 axisLine={false}
                 fontSize={12}
@@ -1192,6 +1278,7 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
             {horizontal ? (
               <YAxis
                 type="category"
+                interval={chartTickInterval(rows.length, 8)}
                 dataKey={props.xKey}
                 tickLine={false}
                 axisLine={false}
@@ -1408,6 +1495,50 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
     },
   },
 })
+
+// The runtime resolves $computed props before calling the registered renderer.
+// Keep the existing registry object (and its slot metadata), but stop
+// diagnostic sentinels from reaching third-party charts, DOM props, or JSX text.
+for (const [name, Component] of Object.entries(registry)) {
+  registry[name] = function GuardedGenUIComponent(input) {
+    const props = input.element.props
+    // Metric can preserve its label and show the fallback inline.
+    const code = findExpressionFailure(
+      name === 'Metric' ? { ...props, value: undefined } : props,
+    )
+    // A temporary failure in a container prop must not unmount its children;
+    // omit only failed props and leave the layout component in place.
+    if (
+      name === 'Stack' ||
+      name === 'Row' ||
+      name === 'Grid' ||
+      name === 'Card' ||
+      name === 'Box'
+    ) {
+      const element = code
+        ? {
+            ...input.element,
+            props: Object.fromEntries(
+              Object.entries(props).filter(
+                ([, value]) => !findExpressionFailure(value),
+              ),
+            ),
+          }
+        : input.element
+      return (
+        <>
+          <Component {...input} element={element} />
+          {code && (
+            <GenUIUnavailableValue code={code} loading={input.loading} />
+          )}
+        </>
+      )
+    }
+    if (code)
+      return <GenUIUnavailableValue code={code} loading={input.loading} />
+    return <Component {...input} />
+  }
+}
 
 /** Rendered for element types that are not in the catalog (graceful fallback). */
 export function GenUIFallback({ element }: { element?: { type?: string } }) {

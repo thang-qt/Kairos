@@ -62,3 +62,52 @@ export const streamedState = [
   afterText,
 ].join('\n')
 export const smokeText = interactivePrefix + streamedState
+
+function lines(...entries) {
+  return entries.join('\n') + '\n'
+}
+
+export const timingStages = {
+  refused: lines(
+    open,
+    patch('/root', 'unsupported'),
+    patch('/elements/unsupported', element('UnsupportedTimingProbe', {})),
+    close,
+  ),
+  heading: lines(
+    open,
+    patch('/root', 'root'),
+    patch('/elements/root', element('Stack', {}, ['title', 'metric', 'input'])),
+    patch(
+      '/elements/title',
+      element('Heading', { content: 'Staged timing probe' }),
+    ),
+    patch(
+      '/elements/metric',
+      element('Metric', { label: 'Projection', value: 'Value unavailable' }),
+    ),
+    patch(
+      '/elements/input',
+      element('Button', { label: 'Not ready', disabled: true }),
+    ),
+  ),
+  data: lines(
+    patch(
+      '/elements/metric',
+      element('Metric', { label: 'Projection', value: 42 }),
+    ),
+  ),
+  enabled: lines(
+    patch(
+      '/elements/input',
+      element('Slider', {
+        label: 'Input',
+        min: 1,
+        max: 10,
+        value: { $bindState: '/input' },
+      }),
+    ),
+    patch('/state/input', 4),
+    close,
+  ),
+}

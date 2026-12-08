@@ -36,9 +36,38 @@ export type ExpressionValue =
   | Array<ExpressionValue>
   | { [key: string]: ExpressionValue }
 
+export type ExpressionDiagnosticCode =
+  | 'missing_state'
+  | 'invalid_syntax'
+  | 'unsupported_operation'
+  | 'invalid_argument'
+  | 'budget_exceeded'
+
+export type ExpressionDiagnostic = {
+  code: ExpressionDiagnosticCode
+  message: string
+}
+
+class ExpressionDiagnosticError extends Error {
+  readonly code: ExpressionDiagnosticCode
+
+  constructor(code: ExpressionDiagnosticCode, message: string) {
+    super(message)
+    this.name = 'ExpressionDiagnosticError'
+    this.code = code
+  }
+}
+
+function expressionError(
+  code: ExpressionDiagnosticCode,
+  message: string,
+): Error {
+  return new ExpressionDiagnosticError(code, message)
+}
+
 export type ExpressionEvaluationResult =
   | { ok: true; value: ExpressionValue }
-  | { ok: false; error: string }
+  | { ok: false; error: string; diagnostic: ExpressionDiagnostic }
 
 /** Every enforced budget. Exceeding any of them throws an Error. */
 export const EXPRESSION_LIMITS = {
@@ -127,7 +156,8 @@ function tokenize(source: string): Array<Token> {
 
   function push(token: Token): void {
     if (tokens.length >= EXPRESSION_LIMITS.maxTokens) {
-      throw new Error(
+      throw expressionError(
+        'budget_exceeded',
         `Expression has too many tokens: more than ${EXPRESSION_LIMITS.maxTokens} is not supported`,
       )
     }
@@ -174,7 +204,10 @@ function tokenize(source: string): Array<Token> {
         const sign = source.charAt(cursor)
         if (sign === '+' || sign === '-') cursor += 1
         if (!isDigit(source.charAt(cursor))) {
-          throw new Error(`Invalid number literal at position ${start}`)
+          throw expressionError(
+            'invalid_syntax',
+            `Invalid number literal at position ${start}`,
+          )
         }
         position = cursor
         while (position < source.length && isDigit(source.charAt(position))) {
@@ -182,14 +215,18 @@ function tokenize(source: string): Array<Token> {
         }
       }
       if (isIdentifierPart(source.charAt(position))) {
-        throw new Error(
+        throw expressionError(
+          'invalid_syntax',
           `Invalid number literal "${source.slice(start, position + 1)}" at position ${start}`,
         )
       }
       const raw = source.slice(start, position)
       const value = Number(raw)
       if (!Number.isFinite(value)) {
-        throw new Error(`Number literal "${raw}" is not finite`)
+        throw expressionError(
+          'invalid_argument',
+          `Number literal "${raw}" is not finite`,
+        )
       }
       push({ kind: 'number', value, position: start })
       continue
@@ -227,12 +264,16 @@ function tokenize(source: string): Array<Token> {
           } else if (escape === 'u') {
             const hex = source.slice(position, position + 4)
             if (!HEX_ESCAPE.test(hex)) {
-              throw new Error(`Invalid unicode escape at position ${position}`)
+              throw expressionError(
+                'invalid_syntax',
+                `Invalid unicode escape at position ${position}`,
+              )
             }
             text += String.fromCharCode(Number.parseInt(hex, 16))
             position += 4
           } else {
-            throw new Error(
+            throw expressionError(
+              'invalid_syntax',
               `Unsupported escape sequence "\\${escape}" at position ${position - 2}`,
             )
           }
@@ -248,7 +289,10 @@ function tokenize(source: string): Array<Token> {
         position += 1
       }
       if (!closed) {
-        throw new Error(`Unterminated string literal at position ${start}`)
+        throw expressionError(
+          'invalid_syntax',
+          `Unterminated string literal at position ${start}`,
+        )
       }
       push({ kind: 'string', value: text, position: start })
       continue
@@ -270,6 +314,21 @@ function tokenize(source: string): Array<Token> {
       continue
     }
 
+    const equivalence = source.slice(position, position + 3)
+    if (equivalence === '===' || equivalence === '!==') {
+      throw expressionError(
+        'unsupported_operation',
+        `Operator "${equivalence}" is not supported at position ${start}; use "${equivalence.slice(0, 2)}", which compares without coercion`,
+      )
+    }
+
+    if (source.startsWith('=>', position)) {
+      throw expressionError(
+        'unsupported_operation',
+        `Arrow functions are not supported at position ${start}; map() and filter() evaluate their second argument with item and index`,
+      )
+    }
+
     let matched = ''
     for (const punctuator of PUNCTUATORS) {
       if (source.startsWith(punctuator, position)) {
@@ -284,11 +343,15 @@ function tokenize(source: string): Array<Token> {
     }
 
     if (char === '=') {
-      throw new Error(
+      throw expressionError(
+        'unsupported_operation',
         `Assignment is not supported at position ${start}; use "==" to compare`,
       )
     }
-    throw new Error(`Unexpected character "${char}" at position ${start}`)
+    throw expressionError(
+      'invalid_syntax',
+      `Unexpected character "${char}" at position ${start}`,
+    )
   }
 
   tokens.push({ kind: 'eof', position: source.length })
@@ -311,9 +374,11 @@ function describeToken(token: Token): string {
 }
 
 function unexpectedToken(token: Token): Error {
-  if (token.kind === 'eof') return new Error('Unexpected end of expression')
-  return new Error(
-    `Unexpected ${describeToken(token)} at position ${token.position}`,
+  return expressionError(
+    'invalid_syntax',
+    token.kind === 'eof'
+      ? 'Unexpected end of expression'
+      : `Unexpected ${describeToken(token)} at position ${token.position}`,
   )
 }
 
@@ -373,7 +438,8 @@ const UNARY_OPERAND_PRECEDENCE = 8
 
 function assertDepth(depth: number): void {
   if (depth > EXPRESSION_LIMITS.maxDepth) {
-    throw new Error(
+    throw expressionError(
+      'budget_exceeded',
       `Expression nesting exceeds the depth budget of ${EXPRESSION_LIMITS.maxDepth}`,
     )
   }
@@ -403,9 +469,13 @@ function expectPunct(parser: ParserState, value: string): void {
   const token = peek(parser)
   if (!isPunct(token, value)) {
     if (token.kind === 'eof') {
-      throw new Error(`Expected "${value}" but the expression ended`)
+      throw expressionError(
+        'invalid_syntax',
+        `Expected "${value}" but the expression ended`,
+      )
     }
-    throw new Error(
+    throw expressionError(
+      'invalid_syntax',
       `Expected "${value}" but found ${describeToken(token)} at position ${token.position}`,
     )
   }
@@ -477,7 +547,8 @@ function parsePostfix(parser: ParserState, depth: number): ExpressionNode {
       advance(parser)
       const property = peek(parser)
       if (property.kind !== 'identifier') {
-        throw new Error(
+        throw expressionError(
+          'invalid_syntax',
           property.kind === 'eof'
             ? 'Expected a property name but the expression ended'
             : `Expected a property name after "." at position ${token.position}`,
@@ -485,7 +556,10 @@ function parsePostfix(parser: ParserState, depth: number): ExpressionNode {
       }
       advance(parser)
       if (BLOCKED_NAMES.has(property.value)) {
-        throw new Error(`Property "${property.value}" is blocked`)
+        throw expressionError(
+          'unsupported_operation',
+          `Property "${property.value}" is blocked`,
+        )
       }
       node = { kind: 'member', object: node, property: property.value }
       continue
@@ -499,7 +573,8 @@ function parsePostfix(parser: ParserState, depth: number): ExpressionNode {
     }
     if (isPunct(token, '(')) {
       if (node.kind !== 'identifier') {
-        throw new Error(
+        throw expressionError(
+          'unsupported_operation',
           `Only allowlisted functions can be called (position ${token.position}); method calls are not supported`,
         )
       }
@@ -511,7 +586,8 @@ function parsePostfix(parser: ParserState, depth: number): ExpressionNode {
           break
         }
         if (args.length >= EXPRESSION_LIMITS.maxArrayLength) {
-          throw new Error(
+          throw expressionError(
+            'budget_exceeded',
             `Function call "${node.name}" has too many arguments (limit ${EXPRESSION_LIMITS.maxArrayLength})`,
           )
         }
@@ -525,7 +601,8 @@ function parsePostfix(parser: ParserState, depth: number): ExpressionNode {
           advance(parser)
           break
         }
-        throw new Error(
+        throw expressionError(
+          'invalid_syntax',
           `Expected "," or ")" in the call to "${node.name}" at position ${separator.position}`,
         )
       }
@@ -545,7 +622,8 @@ function parseArrayLiteral(parser: ParserState, depth: number): ExpressionNode {
       break
     }
     if (items.length >= EXPRESSION_LIMITS.maxArrayLength) {
-      throw new Error(
+      throw expressionError(
+        'budget_exceeded',
         `Array literal exceeds the length budget of ${EXPRESSION_LIMITS.maxArrayLength}`,
       )
     }
@@ -559,7 +637,8 @@ function parseArrayLiteral(parser: ParserState, depth: number): ExpressionNode {
       advance(parser)
       break
     }
-    throw new Error(
+    throw expressionError(
+      'invalid_syntax',
       `Expected "," or "]" in the array literal at position ${separator.position}`,
     )
   }
@@ -578,7 +657,8 @@ function parseObjectLiteral(
       break
     }
     if (entries.length >= EXPRESSION_LIMITS.maxArrayLength) {
-      throw new Error(
+      throw expressionError(
+        'budget_exceeded',
         `Object literal exceeds the entry budget of ${EXPRESSION_LIMITS.maxArrayLength}`,
       )
     }
@@ -591,7 +671,8 @@ function parseObjectLiteral(
     } else if (keyToken.kind === 'number') {
       key = String(keyToken.value)
     } else {
-      throw new Error(
+      throw expressionError(
+        'invalid_syntax',
         keyToken.kind === 'eof'
           ? 'Unexpected end of expression in the object literal'
           : `Expected a property name at position ${keyToken.position}`,
@@ -599,10 +680,13 @@ function parseObjectLiteral(
     }
     advance(parser)
     if (BLOCKED_NAMES.has(key)) {
-      throw new Error(`Object key "${key}" is blocked`)
+      throw expressionError(
+        'unsupported_operation',
+        `Object key "${key}" is blocked`,
+      )
     }
     if (seen.has(key)) {
-      throw new Error(`Duplicate object key "${key}"`)
+      throw expressionError('invalid_syntax', `Duplicate object key "${key}"`)
     }
     seen.add(key)
     expectPunct(parser, ':')
@@ -617,7 +701,8 @@ function parseObjectLiteral(
       advance(parser)
       break
     }
-    throw new Error(
+    throw expressionError(
+      'invalid_syntax',
       `Expected "," or "}" in the object literal at position ${separator.position}`,
     )
   }
@@ -641,7 +726,10 @@ function parsePrimary(parser: ParserState, depth: number): ExpressionNode {
     if (token.value === 'false') return { kind: 'literal', value: false }
     if (token.value === 'null') return { kind: 'literal', value: null }
     if (BLOCKED_NAMES.has(token.value)) {
-      throw new Error(`Identifier "${token.value}" is blocked`)
+      throw expressionError(
+        'unsupported_operation',
+        `Identifier "${token.value}" is blocked`,
+      )
     }
     return { kind: 'identifier', name: token.value }
   }
@@ -679,7 +767,8 @@ type EvaluationState = {
 function bumpStep(state: EvaluationState): void {
   state.steps += 1
   if (state.steps > EXPRESSION_LIMITS.maxSteps) {
-    throw new Error(
+    throw expressionError(
+      'budget_exceeded',
       `Expression exceeded the evaluation step budget of ${EXPRESSION_LIMITS.maxSteps}`,
     )
   }
@@ -705,7 +794,8 @@ function describeValue(value: ExpressionValue | undefined): string {
 
 function finiteResult(value: number, context: string): number {
   if (!Number.isFinite(value)) {
-    throw new Error(
+    throw expressionError(
+      'invalid_argument',
       `${context} produced a non-finite number; expression results must be finite`,
     )
   }
@@ -717,7 +807,8 @@ function checkArrayLength(
   context: string,
 ): void {
   if (items.length > EXPRESSION_LIMITS.maxArrayLength) {
-    throw new Error(
+    throw expressionError(
+      'budget_exceeded',
       `${context} produced ${items.length} items, exceeding the array length budget of ${EXPRESSION_LIMITS.maxArrayLength}`,
     )
   }
@@ -725,7 +816,8 @@ function checkArrayLength(
 
 function checkString(text: string, context: string): string {
   if (text.length > EXPRESSION_LIMITS.maxStringLength) {
-    throw new Error(
+    throw expressionError(
+      'budget_exceeded',
       `${context} produced a string longer than the ${EXPRESSION_LIMITS.maxStringLength} character budget`,
     )
   }
@@ -734,7 +826,8 @@ function checkString(text: string, context: string): string {
 
 function requireNumber(value: ExpressionValue, context: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(
+    throw expressionError(
+      'invalid_argument',
       `${context} expects a number, received ${describeValue(value)}`,
     )
   }
@@ -746,7 +839,8 @@ function requireArray(
   context: string,
 ): Array<ExpressionValue> {
   if (!Array.isArray(value)) {
-    throw new Error(
+    throw expressionError(
+      'invalid_argument',
       `${context} expects an array, received ${describeValue(value)}`,
     )
   }
@@ -755,7 +849,8 @@ function requireArray(
 
 function requireString(value: ExpressionValue, context: string): string {
   if (typeof value !== 'string') {
-    throw new Error(
+    throw expressionError(
+      'invalid_argument',
       `${context} expects a string, received ${describeValue(value)}`,
     )
   }
@@ -771,7 +866,8 @@ function requireArity(
   if (args.length < minimum || args.length > maximum) {
     const expected =
       minimum === maximum ? `${minimum}` : `${minimum} to ${maximum}`
-    throw new Error(
+    throw expressionError(
+      'invalid_argument',
       `${name}() expects ${expected} argument${expected === '1' ? '' : 's'}, received ${args.length}`,
     )
   }
@@ -783,7 +879,10 @@ function displayString(value: ExpressionValue, context: string): string {
   if (typeof value === 'string') return value
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (typeof value === 'number') return String(finiteResult(value, context))
-  throw new Error(`${context} cannot print ${describeValue(value)} as text`)
+  throw expressionError(
+    'invalid_argument',
+    `${context} cannot print ${describeValue(value)} as text`,
+  )
 }
 
 function isTruthy(value: ExpressionValue): boolean {
@@ -802,7 +901,8 @@ function valuesEqual(
   depth: number,
 ): boolean {
   if (depth > EXPRESSION_LIMITS.maxDepth) {
-    throw new Error(
+    throw expressionError(
+      'budget_exceeded',
       `Comparison exceeds the depth budget of ${EXPRESSION_LIMITS.maxDepth}`,
     )
   }
@@ -836,39 +936,63 @@ function valuesEqual(
 
 function resolveIdentifier(name: string, scope: Scope): ExpressionValue {
   if (BLOCKED_NAMES.has(name)) {
-    throw new Error(`Identifier "${name}" is blocked`)
+    throw expressionError(
+      'unsupported_operation',
+      `Identifier "${name}" is blocked`,
+    )
   }
   let current: Scope | null = scope
   while (current !== null) {
-    if (hasOwnKey(current.values, name)) return current.values[name]
+    if (hasOwnKey(current.values, name)) {
+      const value = current.values[name]
+      if (value === undefined) {
+        throw expressionError('missing_state', `No state value for "${name}"`)
+      }
+      return value
+    }
     current = current.parent
   }
   // Constants are resolved after caller variables so a variable can shadow them.
   if (name === 'pi') return Math.PI
   if (name === 'e') return Math.E
-  throw new Error(`Unknown identifier "${name}"`)
+  throw expressionError('missing_state', `Unknown identifier "${name}"`)
 }
 
 function readMember(target: ExpressionValue, key: string): ExpressionValue {
   if (BLOCKED_NAMES.has(key)) {
-    throw new Error(`Property "${key}" is blocked`)
+    throw expressionError(
+      'unsupported_operation',
+      `Property "${key}" is blocked`,
+    )
   }
   if (Array.isArray(target)) {
     if (key === 'length') return target.length
-    throw new Error(`Arrays have no property "${key}"`)
+    throw expressionError(
+      'unsupported_operation',
+      `Arrays have no property "${key}"`,
+    )
   }
   if (typeof target === 'string') {
     if (key === 'length') return target.length
-    throw new Error(`Strings have no property "${key}"`)
+    throw expressionError(
+      'unsupported_operation',
+      `Strings have no property "${key}"`,
+    )
   }
   if (target === null) {
-    throw new Error(`Cannot read property "${key}" of null`)
+    throw expressionError(
+      'invalid_argument',
+      `Cannot read property "${key}" of null`,
+    )
   }
   if (typeof target === 'object') {
-    if (hasOwnKey(target, key)) return target[key]
-    throw new Error(`Property "${key}" does not exist`)
+    if (hasOwnKey(target, key) && target[key] !== undefined) return target[key]
+    throw expressionError('missing_state', `Property "${key}" does not exist`)
   }
-  throw new Error(`Cannot read property "${key}" of ${describeValue(target)}`)
+  throw expressionError(
+    'invalid_argument',
+    `Cannot read property "${key}" of ${describeValue(target)}`,
+  )
 }
 
 function readIndex(
@@ -877,16 +1001,21 @@ function readIndex(
 ): ExpressionValue {
   if (typeof index === 'string') return readMember(target, index)
   if (typeof index !== 'number' || !Number.isFinite(index)) {
-    throw new Error(
+    throw expressionError(
+      'invalid_argument',
       `Index must be a number or a string, received ${describeValue(index)}`,
     )
   }
   if (!Number.isInteger(index)) {
-    throw new Error(`Index must be an integer, received ${index}`)
+    throw expressionError(
+      'invalid_argument',
+      `Index must be an integer, received ${index}`,
+    )
   }
   if (Array.isArray(target)) {
     if (index < 0 || index >= target.length) {
-      throw new Error(
+      throw expressionError(
+        'invalid_argument',
         `Index ${index} is out of range for an array of length ${target.length}`,
       )
     }
@@ -894,7 +1023,8 @@ function readIndex(
   }
   if (typeof target === 'string') {
     if (index < 0 || index >= target.length) {
-      throw new Error(
+      throw expressionError(
+        'invalid_argument',
         `Index ${index} is out of range for a string of length ${target.length}`,
       )
     }
@@ -916,7 +1046,8 @@ function evaluateNode(
       return node.value
     case 'array': {
       if (node.items.length > EXPRESSION_LIMITS.maxArrayLength) {
-        throw new Error(
+        throw expressionError(
+          'budget_exceeded',
           `Array literal exceeds the length budget of ${EXPRESSION_LIMITS.maxArrayLength}`,
         )
       }
@@ -930,7 +1061,10 @@ function evaluateNode(
       const record: { [key: string]: ExpressionValue } = {}
       for (const entry of node.entries) {
         if (BLOCKED_NAMES.has(entry.key)) {
-          throw new Error(`Object key "${entry.key}" is blocked`)
+          throw expressionError(
+            'unsupported_operation',
+            `Object key "${entry.key}" is blocked`,
+          )
         }
         record[entry.key] = evaluateNode(entry.value, state, scope, depth + 1)
       }
@@ -1018,13 +1152,21 @@ function applyBinaryOperator(
     case '/': {
       const a = requireNumber(left, '"/"')
       const b = requireNumber(right, '"/"')
-      if (b === 0) throw new Error('Division by zero is not allowed')
+      if (b === 0)
+        throw expressionError(
+          'invalid_argument',
+          'Division by zero is not allowed',
+        )
       return finiteResult(a / b, '"/"')
     }
     case '%': {
       const a = requireNumber(left, '"%"')
       const b = requireNumber(right, '"%"')
-      if (b === 0) throw new Error('Division by zero is not allowed in "%"')
+      if (b === 0)
+        throw expressionError(
+          'invalid_argument',
+          'Division by zero is not allowed in "%"',
+        )
       return finiteResult(a % b, '"%"')
     }
     case '**': {
@@ -1042,7 +1184,10 @@ function applyBinaryOperator(
     case '>=':
       return compareValues(operator, left, right)
     default:
-      throw new Error(`Unsupported operator "${operator}"`)
+      throw expressionError(
+        'unsupported_operation',
+        `Unsupported operator "${operator}"`,
+      )
   }
 }
 
@@ -1059,7 +1204,8 @@ function addValues(
       '"+"',
     )
   }
-  throw new Error(
+  throw expressionError(
+    'invalid_argument',
     `Cannot add ${describeValue(left)} and ${describeValue(right)}`,
   )
 }
@@ -1081,7 +1227,8 @@ function compareValues(
     if (operator === '>') return left > right
     return left >= right
   }
-  throw new Error(
+  throw expressionError(
+    'invalid_argument',
     `Cannot compare ${describeValue(left)} with ${describeValue(right)} using "${operator}"`,
   )
 }
@@ -1130,10 +1277,14 @@ function evaluateCall(
 ): ExpressionValue {
   const name = node.callee
   if (BLOCKED_NAMES.has(name)) {
-    throw new Error(`Function "${name}" is blocked`)
+    throw expressionError(
+      'unsupported_operation',
+      `Function "${name}" is blocked`,
+    )
   }
   if (name === 'random') {
-    throw new Error(
+    throw expressionError(
+      'unsupported_operation',
       'random() is not available: expressions must be deterministic',
     )
   }
@@ -1157,7 +1308,10 @@ function evaluateLazyCall(
 
   if (name === 'if') {
     if (node.args.length !== 3) {
-      throw new Error(`if() expects 3 arguments, received ${node.args.length}`)
+      throw expressionError(
+        'invalid_argument',
+        `if() expects 3 arguments, received ${node.args.length}`,
+      )
     }
     const condition = evaluateNode(node.args[0], state, scope, depth + 1)
     return isTruthy(condition)
@@ -1167,7 +1321,10 @@ function evaluateLazyCall(
 
   if (name === 'coalesce') {
     if (node.args.length === 0) {
-      throw new Error('coalesce() expects at least 1 argument')
+      throw expressionError(
+        'invalid_argument',
+        'coalesce() expects at least 1 argument',
+      )
     }
     let last: ExpressionValue = null
     for (const argument of node.args) {
@@ -1179,7 +1336,8 @@ function evaluateLazyCall(
 
   // map(array, expression) and filter(array, expression).
   if (node.args.length !== 2) {
-    throw new Error(
+    throw expressionError(
+      'invalid_argument',
       `${name}() expects 2 arguments, received ${node.args.length}`,
     )
   }
@@ -1219,7 +1377,10 @@ function collectNumbers(
     return numbers
   }
   if (args.length === 0) {
-    throw new Error(`${name}() expects an array or at least one number`)
+    throw expressionError(
+      'invalid_argument',
+      `${name}() expects an array or at least one number`,
+    )
   }
   const numbers: Array<number> = []
   for (const argument of args)
@@ -1298,7 +1459,10 @@ function callBuiltin(
     }
     case 'hypot': {
       if (args.length === 0)
-        throw new Error('hypot() expects at least 1 argument')
+        throw expressionError(
+          'invalid_argument',
+          'hypot() expects at least 1 argument',
+        )
       const numbers: Array<number> = []
       for (const argument of args)
         numbers.push(requireNumber(argument, 'hypot()'))
@@ -1316,7 +1480,8 @@ function callBuiltin(
       const lower = requireNumber(args[1], 'clamp()')
       const upper = requireNumber(args[2], 'clamp()')
       if (lower > upper) {
-        throw new Error(
+        throw expressionError(
+          'invalid_argument',
           'clamp() needs a lower bound that is not above the upper bound',
         )
       }
@@ -1333,7 +1498,10 @@ function callBuiltin(
     case 'max': {
       const numbers = collectNumbers(name, args)
       if (numbers.length === 0) {
-        throw new Error(`${name}() needs at least one value`)
+        throw expressionError(
+          'invalid_argument',
+          `${name}() needs at least one value`,
+        )
       }
       return name === 'min' ? Math.min(...numbers) : Math.max(...numbers)
     }
@@ -1345,7 +1513,8 @@ function callBuiltin(
       if (value !== null && typeof value === 'object') {
         return Object.keys(value).length
       }
-      throw new Error(
+      throw expressionError(
+        'invalid_argument',
         `len() expects an array, string or object, received ${describeValue(value)}`,
       )
     }
@@ -1358,7 +1527,10 @@ function callBuiltin(
     case 'average': {
       const numbers = collectNumbers(name, args)
       if (numbers.length === 0) {
-        throw new Error('average() needs at least one value')
+        throw expressionError(
+          'invalid_argument',
+          'average() needs at least one value',
+        )
       }
       let total = 0
       for (const number of numbers) total += number
@@ -1367,7 +1539,10 @@ function callBuiltin(
     case 'median': {
       const numbers = collectNumbers(name, args)
       if (numbers.length === 0) {
-        throw new Error('median() needs at least one value')
+        throw expressionError(
+          'invalid_argument',
+          'median() needs at least one value',
+        )
       }
       const sorted = numbers.slice().sort(function (left, right) {
         return left - right
@@ -1387,7 +1562,8 @@ function callBuiltin(
         return typeof item === 'string'
       })
       if (!allNumbers && !allStrings) {
-        throw new Error(
+        throw expressionError(
+          'invalid_argument',
           'sort() expects an array of only numbers or only strings',
         )
       }
@@ -1481,7 +1657,8 @@ function callBuiltin(
         if (BLOCKED_NAMES.has(key)) return false
         return hasOwnKey(haystack, key)
       }
-      throw new Error(
+      throw expressionError(
+        'invalid_argument',
         `contains() expects an array, string or object, received ${describeValue(haystack)}`,
       )
     }
@@ -1491,17 +1668,24 @@ function callBuiltin(
       const value = args[0]
       if (Array.isArray(value)) {
         if (value.length === 0)
-          throw new Error(`${name}() needs a non-empty array`)
+          throw expressionError(
+            'invalid_argument',
+            `${name}() needs a non-empty array`,
+          )
         return name === 'first' ? value[0] : value[value.length - 1]
       }
       if (typeof value === 'string') {
         if (value.length === 0)
-          throw new Error(`${name}() needs a non-empty string`)
+          throw expressionError(
+            'invalid_argument',
+            `${name}() needs a non-empty string`,
+          )
         return name === 'first'
           ? value.charAt(0)
           : value.charAt(value.length - 1)
       }
-      throw new Error(
+      throw expressionError(
+        'invalid_argument',
         `${name}() expects an array or string, received ${describeValue(value)}`,
       )
     }
@@ -1515,14 +1699,20 @@ function callBuiltin(
           : stop >= start
             ? 1
             : -1
-      if (step === 0) throw new Error('range() needs a step that is not zero')
+      if (step === 0)
+        throw expressionError(
+          'invalid_argument',
+          'range() needs a step that is not zero',
+        )
       if (start < stop && step < 0) {
-        throw new Error(
+        throw expressionError(
+          'invalid_argument',
           'range() needs a positive step when start is below stop',
         )
       }
       if (start > stop && step > 0) {
-        throw new Error(
+        throw expressionError(
+          'invalid_argument',
           'range() needs a negative step when start is above stop',
         )
       }
@@ -1532,14 +1722,20 @@ function callBuiltin(
         for (let value = start; value < stop; value += step) {
           out.push(value)
           if (out.length > limit) {
-            throw new Error(`range() exceeded the length budget of ${limit}`)
+            throw expressionError(
+              'budget_exceeded',
+              `range() exceeded the length budget of ${limit}`,
+            )
           }
         }
       } else {
         for (let value = start; value > stop; value += step) {
           out.push(value)
           if (out.length > limit) {
-            throw new Error(`range() exceeded the length budget of ${limit}`)
+            throw expressionError(
+              'budget_exceeded',
+              `range() exceeded the length budget of ${limit}`,
+            )
           }
         }
       }
@@ -1569,7 +1765,10 @@ function callBuiltin(
       const find = requireString(args[1], 'replace()')
       const replacement = requireString(args[2], 'replace()')
       if (find === '') {
-        throw new Error('replace() needs a non-empty search string')
+        throw expressionError(
+          'invalid_argument',
+          'replace() needs a non-empty search string',
+        )
       }
       return checkString(text.split(find).join(replacement), 'replace()')
     }
@@ -1580,9 +1779,13 @@ function callBuiltin(
       const length = Math.trunc(requireNumber(args[1], `${name}()`))
       const fill = args.length === 3 ? requireString(args[2], `${name}()`) : ' '
       if (fill === '')
-        throw new Error(`${name}() needs a non-empty fill string`)
+        throw expressionError(
+          'invalid_argument',
+          `${name}() needs a non-empty fill string`,
+        )
       if (length > EXPRESSION_LIMITS.maxStringLength) {
-        throw new Error(
+        throw expressionError(
+          'budget_exceeded',
           `${name}() target length ${length} exceeds the string budget of ${EXPRESSION_LIMITS.maxStringLength}`,
         )
       }
@@ -1610,15 +1813,22 @@ function callBuiltin(
       if (typeof value === 'string') {
         const trimmed = value.trim()
         if (trimmed === '') {
-          throw new Error('toNumber() cannot convert an empty string')
+          throw expressionError(
+            'invalid_argument',
+            'toNumber() cannot convert an empty string',
+          )
         }
         const parsed = Number(trimmed)
         if (!Number.isFinite(parsed)) {
-          throw new Error(`toNumber() cannot convert "${value}"`)
+          throw expressionError(
+            'invalid_argument',
+            'toNumber() cannot convert the supplied string',
+          )
         }
         return parsed
       }
-      throw new Error(
+      throw expressionError(
+        'invalid_argument',
         `toNumber() expects a number, string, boolean or null, received ${describeValue(value)}`,
       )
     }
@@ -1627,7 +1837,10 @@ function callBuiltin(
       return displayString(args[0], 'toString()')
     }
     default:
-      throw new Error(`Unknown function "${name}"`)
+      throw expressionError(
+        'unsupported_operation',
+        `Unknown function "${name}"`,
+      )
   }
 }
 
@@ -1647,23 +1860,31 @@ function assertResultLimits(root: ExpressionValue): void {
     const value = pending.pop()
     visited += 1
     if (visited > EXPRESSION_LIMITS.maxResultNodes) {
-      throw new Error(
+      throw expressionError(
+        'budget_exceeded',
         `Expression result has more than ${EXPRESSION_LIMITS.maxResultNodes} values`,
       )
     }
     if (typeof value === 'undefined') {
       // Caller-supplied variables can carry undefined; it is not a valid value.
-      throw new Error('Expression result contains undefined')
+      throw expressionError(
+        'missing_state',
+        'Expression result contains undefined',
+      )
     }
     if (typeof value === 'number') {
       if (!Number.isFinite(value)) {
-        throw new Error('Expression result contains a non-finite number')
+        throw expressionError(
+          'invalid_argument',
+          'Expression result contains a non-finite number',
+        )
       }
       continue
     }
     if (typeof value === 'string') {
       if (value.length > EXPRESSION_LIMITS.maxStringLength) {
-        throw new Error(
+        throw expressionError(
+          'budget_exceeded',
           `Expression result contains a string longer than ${EXPRESSION_LIMITS.maxStringLength} characters`,
         )
       }
@@ -1671,7 +1892,8 @@ function assertResultLimits(root: ExpressionValue): void {
     }
     if (Array.isArray(value)) {
       if (value.length > EXPRESSION_LIMITS.maxArrayLength) {
-        throw new Error(
+        throw expressionError(
+          'budget_exceeded',
           `Expression result contains an array longer than ${EXPRESSION_LIMITS.maxArrayLength} items`,
         )
       }
@@ -1681,11 +1903,19 @@ function assertResultLimits(root: ExpressionValue): void {
     if (value !== null && typeof value === 'object') {
       const keys = Object.keys(value)
       if (keys.length > EXPRESSION_LIMITS.maxArrayLength) {
-        throw new Error(
+        throw expressionError(
+          'budget_exceeded',
           `Expression result contains an object with more than ${EXPRESSION_LIMITS.maxArrayLength} keys`,
         )
       }
       for (const key of keys) pending.push(value[key])
+      continue
+    }
+    if (value !== null && typeof value !== 'boolean') {
+      throw expressionError(
+        'invalid_argument',
+        'Expression result must be JSON data',
+      )
     }
   }
 }
@@ -1699,15 +1929,19 @@ export function evaluateExpression(
   variables?: Record<string, ExpressionValue>,
 ): ExpressionValue {
   if (typeof source !== 'string') {
-    throw new Error('Expression source must be a string')
+    throw expressionError(
+      'invalid_argument',
+      'Expression source must be a string',
+    )
   }
   if (source.length > EXPRESSION_LIMITS.maxSourceLength) {
-    throw new Error(
+    throw expressionError(
+      'budget_exceeded',
       `Expression source is too long: ${source.length} characters exceeds the budget of ${EXPRESSION_LIMITS.maxSourceLength}`,
     )
   }
   if (source.trim() === '') {
-    throw new Error('Expression is empty')
+    throw expressionError('invalid_syntax', 'Expression is empty')
   }
   const tokens = tokenize(source)
   const ast = parseTokens(tokens)
@@ -1733,9 +1967,17 @@ export function tryEvaluateExpression(
   try {
     return { ok: true, value: evaluateExpression(source, variables) }
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: message,
+      diagnostic: {
+        code:
+          error instanceof ExpressionDiagnosticError
+            ? error.code
+            : 'invalid_argument',
+        message,
+      },
     }
   }
 }

@@ -8,6 +8,11 @@ import {
   type SpecStreamLine,
   type UIElement,
 } from '@json-render/core'
+import {
+  validateCompletedGenUISpec,
+  type GenUIDiagnostic,
+  type GenUIDiagnosticCode,
+} from './genui-validation.ts'
 
 /**
  * Splits assistant answer text into prose segments and a cumulative GenUI spec.
@@ -38,6 +43,8 @@ export type SpecBlock = {
   streaming: boolean
   /** The fence was refused (hostile, malformed or over budget) and is hidden. */
   overflow: boolean
+  /** Protocol and semantic issues confirmed only after this block closes. */
+  diagnostics: ReadonlyArray<GenUIDiagnostic>
 }
 
 export type SplitAssistantTextResult = {
@@ -116,6 +123,7 @@ function isSafePatch(patch: SpecStreamLine): boolean {
 export function isWithinGenUITreeBudget(
   spec: Spec,
   state: Spec['state'] = spec.state,
+  allowIncomplete = false,
 ): boolean {
   const elements = spec.elements ?? {}
   const path = new Set<string>()
@@ -127,11 +135,9 @@ export function isWithinGenUITreeBudget(
     base?: string,
   ): boolean {
     if (children === undefined) return true
-    return (
-      Array.isArray(children) &&
-      children.every(
-        (child) => typeof child === 'string' && visit(child, depth, base),
-      )
+    if (!Array.isArray(children)) return allowIncomplete
+    return children.every((child) =>
+      typeof child === 'string' ? visit(child, depth, base) : allowIncomplete,
     )
   }
 
@@ -140,20 +146,23 @@ export function isWithinGenUITreeBudget(
       return false
     if (!Object.hasOwn(elements, key)) return true
     const element = elements[key]
-    if (!element || typeof element !== 'object') return false
+    if (!element || typeof element !== 'object') return allowIncomplete
     path.add(key)
     if (element.repeat) {
       const source = element.repeat.statePath
       if (
         typeof source !== 'string' &&
         (!source || typeof source.$item !== 'string')
-      )
-        return false
+      ) {
+        path.delete(key)
+        return allowIncomplete
+      }
       const pointer = resolveRepeatStatePath(element.repeat.statePath, base)
       const items =
         pointer === undefined ? undefined : getByPath(state, pointer)
-      if (items != null && !Array.isArray(items)) return false
-      if (items && pointer !== undefined) {
+      if (items != null && !Array.isArray(items) && !allowIncomplete)
+        return false
+      if (Array.isArray(items) && pointer !== undefined) {
         if (items.length > MAX_REPEAT_ITEMS) return false
         for (let index = 0; index < items.length; index += 1) {
           if (
@@ -257,6 +266,9 @@ type BlockState = {
   revision: number
   overflow: boolean
   closed: boolean
+  attemptedSpec: boolean
+  bodyLine: number
+  protocolDiagnostics: Array<GenUIDiagnostic>
   /** Raw fence body, kept so unusable fences can fall back to prose. */
   raw: string
   /** Published snapshot, rebuilt only when the block actually changed. */
@@ -302,6 +314,30 @@ function isEmptySpec(spec: Spec): boolean {
  * Snapshot of a block for the renderer. Finished blocks keep the same object,
  * so React can skip re-rendering them while a later fence streams.
  */
+const NO_DIAGNOSTICS: ReadonlyArray<GenUIDiagnostic> = []
+
+function noteProtocolIssue(
+  block: BlockState,
+  code: GenUIDiagnosticCode,
+  message: string,
+): void {
+  if (block.protocolDiagnostics.length >= 12) return
+  block.protocolDiagnostics.push({ code, message, line: block.bodyLine })
+}
+
+function finishBlock(block: BlockState, unterminated = false): void {
+  if (block.closed) return
+  if (unterminated && block.attemptedSpec && !block.overflow) {
+    noteProtocolIssue(
+      block,
+      'unclosed_fence',
+      'The response ended before closing this interface fence.',
+    )
+  }
+  block.closed = true
+  block.published = null
+}
+
 function publishBlock(block: BlockState): SpecBlock {
   if (block.published) return block.published
   let spec: Spec | null = null
@@ -318,6 +354,13 @@ function publishBlock(block: BlockState): SpecBlock {
     spec,
     streaming: !block.closed,
     overflow: block.overflow,
+    diagnostics:
+      block.closed && !block.overflow && block.attemptedSpec
+        ? [
+            ...block.protocolDiagnostics,
+            ...validateCompletedGenUISpec(spec ?? block.spec),
+          ]
+        : NO_DIAGNOSTICS,
   }
   return block.published
 }
@@ -330,6 +373,9 @@ function createBlock(id: string): BlockState {
     revision: 0,
     overflow: false,
     closed: false,
+    attemptedSpec: false,
+    bodyLine: 0,
+    protocolDiagnostics: [],
     raw: '',
     published: null,
   }
@@ -363,34 +409,84 @@ function applyBlockPatch(
   nextRevision: () => number,
 ): void {
   if (block.overflow) return
+  block.attemptedSpec = true
   block.patchCount += 1
   block.revision = nextRevision()
+  if (
+    typeof patch.op !== 'string' ||
+    !ALLOWED_PATCH_OPS.has(patch.op) ||
+    typeof patch.path !== 'string'
+  ) {
+    noteProtocolIssue(
+      block,
+      'malformed_patch',
+      'Expected a supported patch operation and a string path.',
+    )
+    return
+  }
+  if (
+    (patch.op === 'add' || patch.op === 'replace' || patch.op === 'test') &&
+    !Object.hasOwn(patch, 'value')
+  ) {
+    noteProtocolIssue(
+      block,
+      'malformed_patch',
+      'This patch is missing its value.',
+    )
+    return
+  }
+  if (
+    (patch.op === 'copy' || patch.op === 'move') &&
+    typeof patch.from !== 'string'
+  ) {
+    noteProtocolIssue(
+      block,
+      'malformed_patch',
+      'This patch is missing its source path.',
+    )
+    return
+  }
   if (block.patchCount > MAX_PATCHES || !isSafePatch(patch)) {
     block.overflow = true
     block.published = null
     return
   }
   try {
-    if (patch.op === 'copy' && typeof patch.from === 'string') {
+    if (
+      (patch.op === 'copy' || patch.op === 'move') &&
+      typeof patch.from === 'string'
+    ) {
       const value = getByPath(block.spec, patch.from)
-      if (value === undefined) return
-      applySpecPatch(block.spec, {
-        op: 'add',
-        path: patch.path,
-        value: structuredClone(value),
-      })
-    } else {
-      applySpecPatch(block.spec, patch)
-    }
+      if (value === undefined) {
+        noteProtocolIssue(
+          block,
+          'malformed_patch',
+          'The source path does not exist.',
+        )
+        return
+      }
+      if (patch.op === 'copy') {
+        applySpecPatch(block.spec, {
+          op: 'add',
+          path: patch.path,
+          value: structuredClone(value),
+        })
+      } else applySpecPatch(block.spec, patch)
+    } else applySpecPatch(block.spec, patch)
   } catch {
-    // A malformed patch must never break rendering; skip it.
+    // Skip the malformed patch to keep the current interface renderable.
+    noteProtocolIssue(
+      block,
+      'malformed_patch',
+      'This patch could not be applied.',
+    )
     return
   }
   const elementCount = Object.keys(block.spec.elements ?? {}).length
   if (
     elementCount > MAX_ELEMENTS ||
     !fitsWireBudget(block.spec) ||
-    !isWithinGenUITreeBudget(block.spec)
+    !isWithinGenUITreeBudget(block.spec, block.spec.state, true)
   ) {
     block.overflow = true
   }
@@ -431,7 +527,6 @@ function ensureLooseBlock(state: SplitterState, part: PartState): BlockState {
   if (state.loose) return state.loose
   state.blockCount += 1
   const block = createBlock(`block-${state.blockCount}`)
-  block.closed = true
   state.loose = block
   part.pieces.push({ kind: 'spec', block })
   return block
@@ -456,23 +551,29 @@ function processLine(
   }
   if (state.inFence && trimmed === '```') {
     state.inFence = false
-    if (state.current) {
-      state.current.closed = true
-      state.current.published = null
-    }
+    if (state.current) finishBlock(state.current)
     state.current = null
     return
   }
   if (state.inFence) {
-    // Inside a fence nothing is ever shown as prose: an unparseable or
-    // half-written patch line is simply dropped.
+    const block = state.current
+    if (!block || block.overflow) return
+    block.bodyLine += 1
     const patch = parseSpecStreamLine(trimmed)
-    if (patch && state.current) {
-      applyBlockPatch(state.current, patch, state.nextRevision)
+    if (patch) {
+      applyBlockPatch(block, patch, state.nextRevision)
       return
     }
-    if (state.current && state.current.raw.length < MAX_PATCH_BYTES) {
-      state.current.raw += `${line}\n`
+    if (trimmed) {
+      if (trimmed.startsWith('{') && /["'](?:op|path)["']\s*:/.test(trimmed))
+        block.attemptedSpec = true
+      noteProtocolIssue(
+        block,
+        'malformed_patch',
+        'This fence line is not a valid JSON patch.',
+      )
+      if (block.raw.length < MAX_PATCH_BYTES)
+        block.raw += `${line.slice(0, MAX_PATCH_BYTES - block.raw.length)}\n`
     }
     return
   }
@@ -490,7 +591,9 @@ function processLine(
   // fence); anything else is prose.
   const patch = parseSpecStreamLine(trimmed)
   if (patch) {
-    applyBlockPatch(ensureLooseBlock(state, part), patch, state.nextRevision)
+    const block = ensureLooseBlock(state, part)
+    block.bodyLine += 1
+    applyBlockPatch(block, patch, state.nextRevision)
     return
   }
   pushText(state, part, line)
@@ -540,6 +643,7 @@ function assemble(state: SplitterState): SplitAssistantTextResult {
       if (
         !blockState.overflow &&
         blockState.closed &&
+        !blockState.attemptedSpec &&
         isEmptySpec(blockState.spec) &&
         blockState.raw.trim()
       ) {
@@ -555,7 +659,8 @@ function assemble(state: SplitterState): SplitAssistantTextResult {
       if (block.overflow) overflow = true
       // A refused block still gets a segment so the UI can say the interface
       // was dropped; an in-flight block with nothing to draw yet stays hidden.
-      if (!block.spec && !block.overflow) continue
+      if (!block.spec && !block.overflow && block.diagnostics.length === 0)
+        continue
       segments.push({ kind: 'spec', part: index, block })
     }
     if (last?.kind !== 'text' && visibleTail.trim()) {
@@ -651,10 +756,8 @@ export function createSpecSplitter(): SpecSplitter {
         }
       }
     }
-    if (final && state.current) {
-      state.current.closed = true
-      state.current.published = null
-    }
+    if (final && state.current) finishBlock(state.current, true)
+    if (final && state.loose) finishBlock(state.loose)
     ended = final
     return assemble(state)
   }

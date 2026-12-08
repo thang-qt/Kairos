@@ -96,8 +96,8 @@ User prompt
   keys rejected, and budgeted per block: patch count and size, unique elements,
   tree depth, **expanded** nodes after `repeat` (a 4-element tree cannot become
   a million rows), and cycle rejection. A refused block is replaced by a short
-  notice and does not affect the other blocks in the answer; a fence that never
-  yields a tree falls back to its own text, so nothing is silently lost.
+  notice and does not affect the other blocks in the answer. A plain-text
+  fence with no attempted patch can still fall back to prose.
 - Props are plain JSON data — never code. URLs are sanitized to http(s),
   links open with `rel="noreferrer noopener"`. `$computed` resolves against
   pure functions only, and `expr` interprets expressions in a sandbox with
@@ -110,6 +110,24 @@ User prompt
   state snapshots merge into untouched fields without replacing user edits.
 - Consequential actions can require a confirmation dialog via the element's
   `on` binding (`confirm: {...}`).
+
+## Completed block diagnostics
+
+Open fences may temporarily lack props, children or state while patches arrive.
+On close or end of stream, a bounded pass checks patch syntax, graph references,
+catalog props, bindings, and types after resolution. Repeat bindings are sampled
+rather than exhaustively re-evaluated. A diagnostic does not remount the block
+or discard usable contents. Widgets cannot read state from a different fence.
+
+Expressions distinguish missing state, invalid syntax, unsupported operations,
+wrong argument types, and exhausted budgets. A failed calculation displays
+**Value unavailable** instead of disappearing or using zero. State patches
+store literal data, not executable expression descriptors. To compare values,
+use the existing no-coercion operators `==` and `!=`.
+
+Cartesian axes use a bounded tick stride based on data length. This prevents
+font-dependent label selection from changing between streamed and one-shot
+renders without changing the underlying data or parser parity checks.
 
 ## Extending the catalog
 
