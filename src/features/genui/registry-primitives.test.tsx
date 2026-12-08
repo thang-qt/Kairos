@@ -305,3 +305,48 @@ describe('Image primitive', function () {
     view.unmount()
   })
 })
+
+describe('bounded presentation', function () {
+  it('uses clamped dimensions and dynamic, allowlisted theme colors', function () {
+    const spec = specFrom([
+      rootLine('root'),
+      elementLine(
+        'root',
+        'Box',
+        {
+          height: 9000,
+          minHeight: 24,
+          maxHeight: 400,
+          minWidth: 180,
+          flexBasis: 240,
+          flexGrow: 99,
+          fillTone: { $state: '/fill' },
+        },
+        ['title'],
+      ),
+      elementLine('title', 'Heading', {
+        content: 'Label',
+        level: '2',
+        size: 'xl',
+        align: 'center',
+        tone: { $state: '/ink' },
+        family: 'mono',
+        weight: 'regular',
+      }),
+      '{"op":"add","path":"/state","value":{"fill":"accent","ink":"muted"}}',
+    ])
+    const view = render(<GenUIRenderer spec={spec} />)
+    const box = view.container.firstElementChild as HTMLElement
+    expect(box.classList.contains('bg-primary-200')).toBe(true)
+    expect(box.style.height).toBe('1200px')
+    expect(box.style.minHeight).toBe('24px')
+    expect(box.style.maxHeight).toBe('400px')
+    expect(box.style.flexBasis).toBe('240px')
+    expect(box.style.flexGrow).toBe('8')
+    const heading = screen.getByRole('heading', { name: 'Label' })
+    expect(heading.className).toContain('text-primary-600')
+    expect(heading.className).toContain('text-center')
+    expect(heading.className).toContain('font-mono')
+    view.unmount()
+  })
+})

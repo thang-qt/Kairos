@@ -1,6 +1,9 @@
 import {
   Component,
   useCallback,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
   useMemo,
   useRef,
   type ReactNode,
@@ -9,6 +12,11 @@ import {
 import { JSONUIProvider, Renderer, useStateStore } from '@json-render/react'
 import type { SetState, Spec, StateModel } from '@json-render/react'
 import { flattenToPointers } from '@json-render/core/store-utils'
+import { createGenUIState } from './genui-state'
+import {
+  isWithinGenUITreeBudget,
+  sanitizeGenUIWatchers,
+} from './split-spec-text'
 import { genuiComputedFunctions } from './genui-functions'
 import { GenUIFallback, handlers, registry } from './registry'
 
@@ -56,12 +64,12 @@ function ActionBridge({ bridgeRef }: { bridgeRef: BridgeRef }) {
 type ErrorBoundaryProps = {
   children: ReactNode
   /** Changes whenever the spec changes; a new value clears a previous failure. */
-  resetKey: string
+  resetKey: number | Spec
 }
 
 type ErrorBoundaryState = {
   failed: boolean
-  resetKey: string
+  resetKey: number | Spec
 }
 
 class GenUIErrorBoundary extends Component<
@@ -108,11 +116,28 @@ class GenUIErrorBoundary extends Component<
 
 export type GenUIRendererProps = {
   spec: Spec
+  revision?: number
   loading?: boolean
 }
 
-export function GenUIRenderer({ spec, loading = false }: GenUIRendererProps) {
+export function GenUIRenderer({
+  spec,
+  revision,
+  loading = false,
+}: GenUIRendererProps) {
   const bridgeRef = useRef<ActionBridge | null>(null)
+  const safeSpec = useMemo(() => sanitizeGenUIWatchers(spec), [spec])
+  const [store] = useState(() => createGenUIState(safeSpec))
+  useLayoutEffect(() => store.reconcile(safeSpec), [store, safeSpec])
+  const snapshot = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  )
+  const withinBudget = useMemo(
+    () => isWithinGenUITreeBudget(safeSpec, snapshot),
+    [safeSpec, snapshot],
+  )
   const actionHandlers = useMemo(
     () =>
       handlers(
@@ -121,26 +146,27 @@ export function GenUIRenderer({ spec, loading = false }: GenUIRendererProps) {
       ),
     [],
   )
-  // Cheap structural identity: patches only ever add elements as the answer
-  // streams, so a growing tree retries the boundary without serializing the
-  // whole spec on every tick.
-  const specKey = `${spec.root}:${Object.keys(spec.elements ?? {}).length}`
-
   return (
-    <GenUIErrorBoundary resetKey={specKey}>
+    <GenUIErrorBoundary resetKey={revision ?? spec}>
       <JSONUIProvider
         registry={registry}
-        initialState={spec.state ?? {}}
+        store={store}
         handlers={actionHandlers}
         functions={genuiComputedFunctions}
       >
         <ActionBridge bridgeRef={bridgeRef} />
-        <Renderer
-          spec={spec}
-          registry={registry}
-          fallback={GenUIFallback}
-          loading={loading}
-        />
+        {withinBudget ? (
+          <Renderer
+            spec={safeSpec}
+            registry={registry}
+            fallback={GenUIFallback}
+            loading={loading}
+          />
+        ) : (
+          <div className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600">
+            This generated interface exceeds its rendering limit.
+          </div>
+        )}
       </JSONUIProvider>
     </GenUIErrorBoundary>
   )

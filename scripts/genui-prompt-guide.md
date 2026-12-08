@@ -53,7 +53,7 @@ wrote. An answer with no fence is a complete answer.
 
 ## Several blocks per answer
 
-An answer may contain **any number of independent ```spec fences**, placed exactly where
+An answer may contain **up to 12 independent ```spec fences**, placed exactly where
 each one belongs in the prose — a diagram after the concept it illustrates, a calculator
 before the takeaway, a second visualisation after a caveat.
 
@@ -108,13 +108,13 @@ neither block repeating the other.
 {"op":"add","path":"/elements/cost","value":{"type":"Metric","props":{"label":"Monthly cost","value":"$410","trend":"up","detail":"at 2M requests"},"children":[]}}
 ```
 
-> Pushing the edge further trades latency for spend, until the curve flattens near 80 ms.
+> Adding edge locations lowers illustrative p95 latency, with diminishing returns. Move the slider to see how far the curve gets.
 
 ```spec
 {"op":"add","path":"/root","value":"root"}
 {"op":"add","path":"/elements/root","value":{"type":"Stack","props":{"padding":"none"},"children":["edge","chart"]}}
-{"op":"add","path":"/elements/edge","value":{"type":"Slider","props":{"label":"Edge locations","value":{"$bindState":"/edges"},"min":1,"max":8,"step":1},"children":[]}}
-{"op":"add","path":"/elements/chart","value":{"type":"LineChart","props":{"xKey":"edges","series":[{"key":"latency","label":"p95 latency (ms)"}],"data":{"$computed":"expr","args":{"source":"map(range(1, 9), {edges: item, latency: round(210 / pow(item, 0.6), 0)})"}},"height":180},"children":[]}}
+{"op":"add","path":"/elements/edge","value":{"type":"Slider","props":{"label":"Edge locations","value":{"$bindState":"/edges"},"min":2,"max":8,"step":1},"children":[]}}
+{"op":"add","path":"/elements/chart","value":{"type":"LineChart","props":{"xKey":"edges","series":[{"key":"latency","label":"p95 latency (ms)"}],"data":{"$computed":"expr","args":{"source":"map(range(1, n + 1), {edges: item, latency: round(210 / pow(item, 0.6), 0)})","n":{"$state":"/edges"}}},"height":180},"children":[]}}
 {"op":"add","path":"/state/edges","value":3}
 ```
 
@@ -128,5 +128,24 @@ neither block repeating the other.
 {"op":"add","path":"/elements/sketch","value":{"type":"Svg","props":{"viewBox":"0 0 320 80","title":"Request path","shapes":[{"tag":"rect","attrs":{"x":4,"y":22,"width":84,"height":36,"rx":8,"fill":"var(--color-primary-100)","stroke":"var(--color-primary-300)"},"text":null},{"tag":"text","attrs":{"x":46,"y":44,"text-anchor":"middle"},"text":"client"},{"tag":"line","attrs":{"x1":88,"y1":40,"x2":140,"y2":40,"stroke":"var(--color-primary-700)","stroke-width":2}},{"tag":"rect","attrs":{"x":140,"y":22,"width":84,"height":36,"rx":8,"fill":"var(--color-primary-100)","stroke":"var(--color-primary-300)"},"text":null},{"tag":"text","attrs":{"x":182,"y":44,"text-anchor":"middle"},"text":"edge"},{"tag":"line","attrs":{"x1":224,"y1":40,"x2":276,"y2":40,"stroke":"var(--color-primary-700)","stroke-width":2}},{"tag":"rect","attrs":{"x":276,"y":22,"width":40,"height":36,"rx":8,"fill":"var(--color-primary-200)","stroke":"var(--color-primary-400)"},"text":null},{"tag":"text","attrs":{"x":296,"y":44,"text-anchor":"middle"},"text":"db"}]},"children":[]}}
 ```
 
-**Example 4 — the answer is prose.** A greeting, a definition or an explanation needs no
+**Example 4 — an editorial funnel.** Put the main chart next to a tinted interpretation
+panel that collapses below it on mobile. Label sample data where it is displayed.
+
+> An illustrative funnel makes the biggest handoff loss easy to spot.
+
+```spec
+{"op":"add","path":"/root","value":"report"}
+{"op":"add","path":"/elements/report","value":{"type":"Stack","props":{"padding":"none","gap":16},"children":["kicker","summary","panels","note"]}}
+{"op":"add","path":"/elements/kicker","value":{"type":"Badge","props":{"label":"Illustrative cohort","tone":"neutral"},"children":[]}}
+{"op":"add","path":"/elements/summary","value":{"type":"Heading","props":{"content":"Most drop-off happens before signup","level":"2"},"children":[]}}
+{"op":"add","path":"/elements/panels","value":{"type":"Grid","props":{"columns":2,"gap":16},"children":["funnel","aside"]}}
+{"op":"add","path":"/elements/funnel","value":{"type":"BarChart","props":{"xKey":"stage","series":[{"key":"left","label":"Requests surviving each step"}],"layout":"horizontal","height":190,"data":{"$state":"/funnel"}},"children":[]}}
+{"op":"add","path":"/elements/aside","value":{"type":"Box","props":{"surface":"subtle","padding":"md","radius":"md"},"children":["metric","read"]}}
+{"op":"add","path":"/elements/metric","value":{"type":"Metric","props":{"label":"Drop before signup (%)","value":{"$computed":"expr","args":{"source":"round(100 * (1 - rows[1].left / rows[0].left), 0)","rows":{"$state":"/funnel"}}},"detail":"Landing → signup"},"children":[]}}
+{"op":"add","path":"/elements/read","value":{"type":"Text","props":{"content":"Investigate what happens before the sign-up form before optimizing first sync.","muted":true},"children":[]}}
+{"op":"add","path":"/elements/note","value":{"type":"Text","props":{"content":"Example counts, not product analytics.","size":"sm","muted":true},"children":[]}}
+{"op":"add","path":"/state/funnel","value":[{"stage":"Landing","left":1000},{"stage":"Signup","left":460},{"stage":"First sync","left":280}]}
+```
+
+**Example 5 — the answer is prose.** A greeting, a definition or an explanation needs no
 fence at all; adding one makes the reply worse.

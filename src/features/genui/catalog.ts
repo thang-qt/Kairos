@@ -64,7 +64,10 @@ const svgShapeSchema: z.ZodType<SvgShape> = z.lazy(() =>
 const seriesSchema = z.object({
   key: z.string(),
   label: z.string().nullable(),
-  color: z.string().nullable(),
+  color: z
+    .string()
+    .describe('Hex color or var(--color-primary-N); unsafe CSS is ignored')
+    .nullable(),
 })
 
 const gapSchema = z.number().nullable()
@@ -79,6 +82,28 @@ const widthSchema = z
   .nullable()
 const maxWidthSchema = z.number().int().min(1).max(100000).nullable()
 
+const dimensionSchema = z.number().int().min(0).max(1200).nullish()
+const layoutSizing = {
+  width: widthSchema,
+  minWidth: dimensionSchema,
+  maxWidth: maxWidthSchema,
+  height: dimensionSchema,
+  minHeight: dimensionSchema,
+  maxHeight: dimensionSchema,
+  flexBasis: dimensionSchema,
+  flexGrow: z.number().min(0).max(8).nullish(),
+  flexShrink: z.number().min(0).max(8).nullish(),
+  fillTone: z.enum(['surface', 'subtle', 'accent']).nullish(),
+}
+
+const typography = {
+  size: z.enum(['xs', 'sm', 'md', 'lg', 'xl']).nullish(),
+  align: z.enum(['start', 'center', 'end']).nullish(),
+  weight: z.enum(['regular', 'medium']).nullish(),
+  tone: z.enum(['neutral', 'muted', 'accent', 'strong']).nullish(),
+  family: z.enum(['body', 'mono']).nullish(),
+}
+
 export const genuiCatalog = defineCatalog(schema, {
   components: {
     // ----------------------------------------------------------------- layout
@@ -89,8 +114,7 @@ export const genuiCatalog = defineCatalog(schema, {
         align: alignSchema,
         justify: justifySchema,
         padding: paddingSchema,
-        width: widthSchema,
-        maxWidth: maxWidthSchema,
+        ...layoutSizing,
       }),
       slots: ['default'],
       description:
@@ -103,8 +127,7 @@ export const genuiCatalog = defineCatalog(schema, {
         justify: justifySchema,
         wrap: z.boolean().nullable(),
         padding: paddingSchema,
-        width: widthSchema,
-        maxWidth: maxWidthSchema,
+        ...layoutSizing,
       }),
       slots: ['default'],
       description:
@@ -113,10 +136,10 @@ export const genuiCatalog = defineCatalog(schema, {
     Grid: {
       props: z.object({
         columns: z.number().int().min(1).max(6),
+        align: alignSchema,
         gap: gapSchema,
         padding: paddingSchema,
-        width: widthSchema,
-        maxWidth: maxWidthSchema,
+        ...layoutSizing,
       }),
       slots: ['default'],
       description:
@@ -128,8 +151,7 @@ export const genuiCatalog = defineCatalog(schema, {
         description: z.string().nullable(),
         padding: paddingSchema,
         variant: z.enum(['default', 'subtle', 'plain']).nullable(),
-        width: widthSchema,
-        maxWidth: maxWidthSchema,
+        ...layoutSizing,
       }),
       slots: ['default'],
       description:
@@ -141,8 +163,7 @@ export const genuiCatalog = defineCatalog(schema, {
         radius: z.enum(['none', 'sm', 'md', 'lg', 'full']).nullable(),
         border: z.boolean().nullable(),
         surface: z.enum(['plain', 'subtle', 'surface', 'outline']).nullable(),
-        width: widthSchema,
-        maxWidth: maxWidthSchema,
+        ...layoutSizing,
         aspectRatio: z.number().min(0.1).max(10).nullable(),
         clipChildren: z.boolean().nullable(),
       }),
@@ -168,6 +189,7 @@ export const genuiCatalog = defineCatalog(schema, {
       props: z.object({
         content: z.string(),
         level: z.enum(['1', '2', '3', '4']).nullable(),
+        ...typography,
       }),
       slots: [],
       description: 'Section heading. Level 1 is the largest.',
@@ -176,7 +198,7 @@ export const genuiCatalog = defineCatalog(schema, {
       props: z.object({
         content: z.string(),
         muted: z.boolean().nullable(),
-        size: z.enum(['sm', 'md', 'lg']).nullable(),
+        ...typography,
       }),
       slots: [],
       description: 'Body text paragraph. Supports Markdown inline formatting.',
@@ -444,13 +466,6 @@ export const genuiCatalog = defineCatalog(schema, {
 
 export type GenUICatalog = typeof genuiCatalog
 
-/** Prompt rules appended to the generated catalog prompt for Kairos. */
-export const genuiCustomRules = [
-  'An answer may contain several independent interfaces. Wrap each one in its own ```spec fence, placed where it belongs in the prose. Every fence is self-contained: its own /root, /elements and /state, and patches never carry from one fence into another.',
-  'Inside a fence, output each JSONL patch on its own line: /root first, then /elements, then /state.',
-  'When the answer is interactive (sliders, toggles, inputs), bind them with {"$bindState": "/path"} and recompute everything that depends on them instead of duplicating values.',
-  'Derive numbers with $computed instead of hardcoding results, so charts, tables and metrics recompute locally when a control moves. The general form is {"$computed":"expr","args":{"source":"<expression>", <name>: <value>}}: every arg except source becomes a variable, and any arg may be a {"$state":"/path"} reference. Expressions support + - * / % **, comparisons, && || !, ??, cond ? a : b, arrays, objects, a.b and a[i], and these functions: abs ceil floor round(x,d) trunc sign sqrt pow exp log log10 log2 sin cos tan asin acos atan atan2 hypot deg rad clamp lerp len sum average median min max map(arr,expr) filter(arr,expr) range(a,b,step) sort reverse slice join concat contains first last upper lower trim replace padStart padEnd formatNumber(v,d) toNumber if(c,a,b) coalesce, plus the constants pi and e. map and filter expose the current element and index as item and index. Expressions are interpreted in a sandbox with fixed budgets (no JS, no network, no unbounded loops), so never try to call methods or write statements. compoundSeries, compoundFinal, sum, average, min, max, subtract, clamp and round stay available for compound interest.',
-  'Use Svg for diagrams, flowcharts, architecture sketches and custom illustrations: describe shapes declaratively (rect/circle/line/path/text/...) with attrs, never raw SVG markup or scripts. Coordinates live in the viewBox space, so compute geometry from the same expressions rather than guessing pixels.',
-  'Prefer Metric, ProgressBar, Table and the chart components for numbers; never render raw JSON as text when a chart or table fits.',
-  'Control layout explicitly: Stack/Row/Grid/Box with padding "none" sit flush in the prose; Card is for content that needs a surface or a title (variant "plain" keeps it chromeless). Set width/maxWidth on a root container to narrow it — "full" spans the message column, "auto" shrink-wraps, or give a pixel width (clamped to 120-1200 by the renderer).',
-]
+/** Expression vocabulary for the generated prompt. */
+export const genuiExpressionReference =
+  'Derive numbers with $computed instead of hardcoding results, so charts, tables and metrics recompute locally when a control moves. The general form is {"$computed":"expr","args":{"source":"<expression>", <name>: <value>}}: every arg except source becomes a variable, and any arg may be a {"$state":"/path"} reference. Expressions support + - * / % **, comparisons, && || !, ??, cond ? a : b, arrays, objects, a.b and a[i], and these functions: abs ceil floor round(x,d) trunc sign sqrt pow exp log log10 log2 sin cos tan asin acos atan atan2 hypot deg rad clamp lerp len sum average median min max map(arr,expr) filter(arr,expr) range(a,b,step) sort reverse slice join concat contains first last upper lower trim replace padStart padEnd formatNumber(v,d) toNumber if(c,a,b) coalesce, plus the constants pi and e. map and filter expose the current element and index as item and index. Expressions are interpreted in a sandbox with fixed budgets (no JS, no network, no unbounded loops), so never try to call methods or write statements. compoundSeries, compoundFinal, sum, average, min, max, subtract, clamp and round stay available for compound interest.'

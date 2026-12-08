@@ -73,12 +73,11 @@ async function main() {
       promptsSha,
       promptsFile,
       selected,
-      flags,
     })
     return
   }
 
-  await liveRun({ outRoot, prompts, selected, promptsSha, promptsFile, flags })
+  await liveRun({ outRoot, selected, promptsSha, promptsFile, flags })
 }
 
 /** prompts.json is the contract for both the runner and the scorer. */
@@ -131,17 +130,21 @@ function selectPrompts(prompts, flags) {
   })
 }
 
-async function loadSystemPrompt() {
-  if (!(await pathExists(CATALOG_PROMPT_PATH))) {
+async function loadSystemPrompt(promptPath) {
+  if (!(await pathExists(promptPath))) {
     fail(
-      `missing system prompt at ${CATALOG_PROMPT_PATH}\n` +
+      `missing system prompt at ${promptPath}\n` +
         'The harness reads the real prompt from the server so it cannot drift from production.',
     )
   }
-  const raw = await readFile(CATALOG_PROMPT_PATH, 'utf8')
+  const raw = await readFile(promptPath, 'utf8')
   const prompt = raw.trim()
-  if (!prompt) fail(`${CATALOG_PROMPT_PATH} is empty`)
-  return { prompt, sha: sha256(raw), bytes: Buffer.byteLength(prompt, 'utf8') }
+  if (!prompt) fail(`${promptPath} is empty`)
+  return {
+    prompt,
+    sha: sha256(prompt),
+    bytes: Buffer.byteLength(prompt, 'utf8'),
+  }
 }
 
 function readConfig(flags, { dryRun = false } = {}) {
@@ -193,25 +196,34 @@ function isLocalEndpoint(baseUrl) {
 
 function resolveEndpoint(baseUrl) {
   const trimmed = String(baseUrl).replace(/\/+$/, '')
-  if (/\/chat\/completions$/.test(trimmed)) return trimmed
+  if (trimmed.endsWith('/chat/completions')) return trimmed
   return `${trimmed}/chat/completions`
 }
 
-async function liveRun({
-  outRoot,
-  prompts,
-  selected,
-  promptsSha,
-  promptsFile,
-  flags,
-}) {
+async function liveRun({ outRoot, selected, promptsSha, promptsFile, flags }) {
   const dryRun = flags['dry-run'] === true
   const config = readConfig(flags, { dryRun })
-  const system = await loadSystemPrompt()
+  const promptPath =
+    typeof flags['system-prompt'] === 'string'
+      ? path.resolve(flags['system-prompt'])
+      : CATALOG_PROMPT_PATH
+  const system = await loadSystemPrompt(promptPath)
+  const maxTokens = Number(flags['max-tokens'] ?? 8192)
+  if (!Number.isSafeInteger(maxTokens) || maxTokens < 1)
+    fail('--max-tokens must be a positive integer')
+  const outputTokenField = flags['token-field'] ?? 'max_tokens'
+  if (!['max_tokens', 'max_completion_tokens'].includes(outputTokenField))
+    fail('--token-field must be max_tokens or max_completion_tokens')
+  const topP = Number(flags['top-p'] ?? 1)
+  if (!Number.isFinite(topP) || topP < 0 || topP > 1)
+    fail('--top-p must be between 0 and 1')
   const temperature =
     flags.temperature === undefined
       ? DEFAULT_TEMPERATURE
       : Number(flags.temperature)
+  if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2)
+    fail('--temperature must be between 0 and 2')
+  const settings = { temperature, topP, maxTokens, outputTokenField }
   const concurrency = Math.max(
     1,
     Math.trunc(Number(flags.concurrency ?? DEFAULT_CONCURRENCY)) ||
@@ -228,13 +240,13 @@ async function liveRun({
       `${JSON.stringify(
         {
           mode: 'dry-run',
-          endpoint,
+          endpoint: redactEndpoint(endpoint),
           model: config.model ?? '(GENUI_EVAL_MODEL unset)',
-          temperature,
+          generationSettings: settings,
           concurrency,
           timeoutMs,
           stream,
-          systemPrompt: relativeTo(REPO_ROOT, CATALOG_PROMPT_PATH),
+          systemPrompt: relativeTo(REPO_ROOT, promptPath),
           systemPromptBytes: system.bytes,
           systemPromptSha256: system.sha,
           prompts: selected.map(function summary(entry) {
@@ -257,7 +269,7 @@ async function liveRun({
   await mkdir(runDir, { recursive: true })
 
   note(
-    `genui-eval: ${selected.length} prompt(s) → ${config.model} at ${endpoint}`,
+    `genui-eval: ${selected.length} prompt(s) → ${config.model} at ${redactEndpoint(endpoint)}`,
   )
   note(`genui-eval: writing to ${runDir}`)
 
@@ -268,7 +280,8 @@ async function liveRun({
       config,
       endpoint,
       system,
-      temperature,
+      promptPath,
+      settings,
       timeoutMs,
       stream,
     })
@@ -293,6 +306,10 @@ async function liveRun({
     model: config.model,
     endpoint,
     temperature,
+    generationSettings: settings,
+    stream,
+    timeoutMs,
+    promptPath,
     concurrency,
     promptsFile,
     promptsSha,
@@ -333,7 +350,8 @@ async function runPrompt({
   config,
   endpoint,
   system,
-  temperature,
+  promptPath,
+  settings,
   timeoutMs,
   stream,
 }) {
@@ -344,10 +362,11 @@ async function runPrompt({
     category: entry.category,
     prompt: entry.prompt,
     model: config.model,
-    endpoint,
-    temperature,
+    endpoint: redactEndpoint(endpoint),
+    temperature: settings.temperature,
+    generationSettings: settings,
     stream,
-    systemPromptPath: relativeTo(REPO_ROOT, CATALOG_PROMPT_PATH),
+    systemPromptPath: relativeTo(REPO_ROOT, promptPath),
     systemPromptSha256: system.sha,
     startedAt: startedAt.toISOString(),
     latencyMs: {},
@@ -367,7 +386,7 @@ async function runPrompt({
       model: config.model,
       systemPrompt: system.prompt,
       userPrompt: entry.prompt,
-      temperature,
+      settings,
       timeoutMs,
       stream,
     })
@@ -375,6 +394,7 @@ async function runPrompt({
     record.usage = outcome.usage
     record.finishReason = outcome.finishReason
     record.serverModel = outcome.serverModel
+    record.deltaTimeline = outcome.deltaTimeline ?? null
     record.text = outcome.text
     record.textLength = outcome.text.length
     record.blocksEmitted = countOccurrences(outcome.text, SPEC_FENCE)
@@ -418,13 +438,15 @@ async function callModel({
   model,
   systemPrompt,
   userPrompt,
-  temperature,
+  settings,
   timeoutMs,
   stream,
 }) {
   const payload = {
     model,
-    temperature,
+    temperature: settings.temperature,
+    top_p: settings.topP,
+    [settings.outputTokenField]: settings.maxTokens,
     stream,
     messages: [
       { role: 'system', content: systemPrompt },
@@ -442,53 +464,45 @@ async function callModel({
       delete payload.stream_options
       const fallback = await send(payload)
       return readResponse(fallback, {
-        stream,
         requestStartedAt,
         note: 'stream_options was rejected',
       })
     }
     throw error
   }
-  return readResponse(response, { stream, requestStartedAt })
+  return readResponse(response, { requestStartedAt })
 
   async function send(body) {
-    const controller = new AbortController()
-    const timer = setTimeout(function abort() {
-      controller.abort()
-    }, timeoutMs)
-    try {
-      const result = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
+    const result = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+      },
+      body: JSON.stringify(body),
+      // Applies while consuming the stream as well as waiting for headers.
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!result.ok) {
+      const detail = await result.text().catch(function ignore() {
+        return ''
       })
-      if (!result.ok) {
-        const detail = await result.text().catch(function ignore() {
-          return ''
-        })
-        const error = new Error(
-          `HTTP ${result.status} from ${endpoint}: ${detail.slice(0, 400) || '(empty body)'}`,
-        )
-        error.code = 'http_error'
-        error.retryWithoutStreamOptions =
-          body.stream_options !== undefined &&
-          /stream_options|include_usage/i.test(detail)
-        throw error
-      }
-      return result
-    } finally {
-      clearTimeout(timer)
+      const error = new Error(
+        `HTTP ${result.status} from ${redactEndpoint(endpoint)}`,
+      )
+      error.code = 'http_error'
+      error.retryWithoutStreamOptions =
+        body.stream_options !== undefined &&
+        /stream_options|include_usage/i.test(detail)
+      throw error
     }
+    return result
   }
 }
 
 async function readResponse(
   response,
-  { stream, requestStartedAt, note: transportNote },
+  { requestStartedAt, note: transportNote },
 ) {
   const startedAt = requestStartedAt ?? Date.now()
   const contentType = response.headers.get('content-type') ?? ''
@@ -523,6 +537,7 @@ async function readResponse(
   const decoder = new TextDecoder()
   let buffer = ''
   let text = ''
+  const deltaTimeline = []
   let firstByteAt = null
   let firstSpecFenceAt = null
 
@@ -552,6 +567,7 @@ async function readResponse(
       const delta = extractDeltaText(choice)
       if (delta) {
         text += delta
+        deltaTimeline.push([text.length, Date.now() - startedAt])
         if (firstSpecFenceAt === null && text.includes(SPEC_FENCE)) {
           // Observable at delta granularity: the fence arrived in this chunk.
           firstSpecFenceAt = Date.now()
@@ -562,6 +578,7 @@ async function readResponse(
 
   return {
     text,
+    deltaTimeline,
     usage: usageAccumulator.usage,
     finishReason: usageAccumulator.finishReason,
     serverModel: usageAccumulator.serverModel,
@@ -626,7 +643,6 @@ async function replayRun({
   promptsSha,
   promptsFile,
   selected,
-  flags,
 }) {
   if (!(await isDirectory(replayDir))) {
     fail(`--replay directory not found: ${replayDir}`)
@@ -779,6 +795,10 @@ async function writeRunMeta({
   model,
   endpoint,
   temperature,
+  generationSettings,
+  stream,
+  timeoutMs,
+  promptPath = CATALOG_PROMPT_PATH,
   concurrency,
   promptsFile,
   promptsSha,
@@ -792,13 +812,19 @@ async function writeRunMeta({
     model,
     endpoint: redactEndpoint(endpoint),
     temperature,
+    generationSettings,
+    stream,
+    timeoutMs,
+    returnedModelIds: [
+      ...new Set(results.map((entry) => entry.serverModel).filter(Boolean)),
+    ].sort(),
     concurrency,
     startedAt: startedAt.toISOString(),
     finishedAt: finishedAt.toISOString(),
     promptsFile: relativeTo(REPO_ROOT, path.resolve(promptsFile)),
     promptsSha256: promptsSha,
     systemPromptSha256: systemSha,
-    systemPromptPath: relativeTo(REPO_ROOT, CATALOG_PROMPT_PATH),
+    systemPromptPath: relativeTo(REPO_ROOT, promptPath),
     counts: {
       prompts: selected.length,
       recorded: results.length,
@@ -815,10 +841,12 @@ async function writeRunMeta({
 }
 
 function redactEndpoint(endpoint) {
-  return String(endpoint).replace(
-    /([?&](?:key|api_key|token|access_token)=)[^&]*/gi,
-    '$1<redacted>',
-  )
+  try {
+    const url = new URL(endpoint)
+    return `${url.origin}${url.pathname}`
+  } catch {
+    return '(endpoint unset)'
+  }
 }
 
 function printUsage() {
@@ -842,6 +870,10 @@ function printUsage() {
       '  --only <list>       comma separated prompt ids to run (repeatable)',
       '  --concurrency <n>   parallel requests (default 1)',
       '  --temperature <n>   sampling temperature (default 0.7)',
+      '  --top-p <n>         nucleus sampling (default 1)',
+      '  --max-tokens <n>    output token budget (default 8192)',
+      '  --token-field <s>   max_tokens or max_completion_tokens',
+      '  --system-prompt <p> override the embedded prompt file for comparisons',
       '  --prompts <file>    prompt corpus (default scripts/genui-eval/prompts.json)',
       '  --timeout <ms>      per-request timeout (default 180000)',
       '  --model <name>      fallback for GENUI_EVAL_MODEL',

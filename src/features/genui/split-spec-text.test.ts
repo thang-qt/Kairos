@@ -141,6 +141,75 @@ describe('splitAssistantText', function () {
     expect(blocks(incremental)[0]?.spec?.elements?.root?.type).toBe('Card')
   })
 
+  it('never consumes a partial fence and preserves prose at every character boundary', function () {
+    const body = `Intro, word by word.\n${fence([rootPatch, cardPatch])}\nLatest text`
+    const splitter = createSpecSplitter()
+    let leadID: string | undefined
+    let tailID: string | undefined
+    for (let end = 1; end <= body.length; end += 1) {
+      const prefix = body.slice(0, end)
+      const result = splitter.split([prefix])
+      const lead = result.segments.find((segment) => segment.kind === 'text')
+      expect(lead?.text).toBe('Intro, word by word.'.slice(0, end))
+      leadID ??= lead?.id
+      expect(lead?.id).toBe(leadID)
+      const tailAt = prefix.indexOf('Latest')
+      if (tailAt !== -1) {
+        const tail = result.segments.at(-1)
+        expect(tail?.kind === 'text' && tail.text).toBe(prefix.slice(tailAt))
+        if (tail?.kind === 'text') {
+          tailID ??= tail.id
+          expect(tail.id).toBe(tailID)
+        }
+        expect(blocks(result)[0]?.streaming).toBe(false)
+      }
+      expect(proseOf(result)).not.toContain('```')
+      expect(proseOf(result)).not.toContain('"op"')
+    }
+    expect(splitter.split([body], true)).toEqual(splitAssistantText([body]))
+  })
+
+  it('does not mistake a spec-like language name or a longer close for a marker', function () {
+    const splitter = createSpecSplitter()
+    splitter.split(['```spec'])
+    expect(splitter.split(['```special\nconsole.log(1)'], true).hasSpec).toBe(
+      false,
+    )
+    const open = '```spec\n' + rootPatch + '\n' + cardPatch + '\n'
+    const fresh = createSpecSplitter()
+    expect(blocks(fresh.split([open + '```']))[0]?.streaming).toBe(true)
+    expect(blocks(fresh.split([open + '````\n']))[0]?.streaming).toBe(true)
+    expect(blocks(fresh.split([open + '````\n```\n']))[0]?.streaming).toBe(
+      false,
+    )
+  })
+
+  it('preserves a regular Markdown code sample that contains a spec example', function () {
+    const sample = '````markdown\n```spec\n' + rootPatch + '\n```\n````'
+    const result = splitAssistantText([sample])
+    expect(result.hasSpec).toBe(false)
+    expect(proseOf(result)).toBe(sample)
+  })
+
+  it('uses a new revision for same-size edits and never mutates published specs', function () {
+    const splitter = createSpecSplitter()
+    const input = '```spec\n' + rootPatch + '\n' + cardPatch + '\n'
+    const previous = blocks(splitter.split([input]))[0]!
+    const current = blocks(
+      splitter.split([
+        input +
+          '{"op":"replace","path":"/elements/root/props/title","value":"Updated"}\n',
+      ]),
+    )[0]!
+    expect(current.revision).toBeGreaterThan(previous.revision)
+    expect(previous.spec?.elements.root?.props.title).toBe('Hi')
+    expect(current.spec?.elements.root?.props.title).toBe('Updated')
+    const replaced = blocks(
+      splitter.split([input.replace('Hi', 'Rebased')]),
+    )[0]!
+    expect(replaced.revision).toBeGreaterThan(current.revision)
+  })
+
   it('reports no spec for a plain answer', function () {
     const result = splitAssistantText(['Just a normal answer.'])
     expect(result.hasSpec).toBe(false)
@@ -289,6 +358,65 @@ describe('splitAssistantText', function () {
     ])
     const root = blocks(splitAssistantText([watched]))[0]?.spec?.elements?.root
     expect(root?.watch).toBeUndefined()
+  })
+
+  it('rejects slot cycles and nested item-scoped repeats over budget', function () {
+    const slotCycle = fence([
+      rootPatch,
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"slots":{"aside":["root"]},"children":[]}}',
+    ])
+    expect(splitAssistantText([slotCycle]).overflow).toBe(true)
+    const nested = fence([
+      rootPatch,
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"repeat":{"statePath":"/rows"},"children":["inner"]}}',
+      '{"op":"add","path":"/elements/inner","value":{"type":"Stack","props":{},"repeat":{"statePath":{"$item":"children"}},"children":["leaf"]}}',
+      '{"op":"add","path":"/elements/leaf","value":{"type":"Text","props":{"content":"x"},"children":[]}}',
+      JSON.stringify({
+        op: 'add',
+        path: '/state/rows',
+        value: Array.from({ length: 75 }, () => ({
+          children: Array(75).fill(1),
+        })),
+      }),
+    ])
+    expect(splitAssistantText([nested]).overflow).toBe(true)
+  })
+
+  it('removes watcher chains, self-writes, and dynamic destinations', function () {
+    const watched = fence([
+      rootPatch,
+      JSON.stringify({
+        op: 'add',
+        path: '/elements/root',
+        value: {
+          type: 'Stack',
+          props: {},
+          children: [],
+          watch: {
+            '/a': { action: 'setState', params: { statePath: '/b', value: 1 } },
+            '/b/child': {
+              action: 'setState',
+              params: { statePath: '/a', value: 1 },
+            },
+            '/c': { action: 'setState', params: { statePath: '/c', value: 1 } },
+            '/d': {
+              action: 'setState',
+              params: { statePath: { $state: '/where' }, value: 1 },
+            },
+            '/e': {
+              action: 'setState',
+              params: { statePath: '/safe', value: 1 },
+            },
+          },
+        },
+      }),
+    ])
+    expect(
+      Object.keys(
+        blocks(splitAssistantText([watched]))[0]?.spec?.elements.root?.watch ??
+          {},
+      ),
+    ).toEqual(['/e'])
   })
 
   it('detects fence openers cheaply', function () {

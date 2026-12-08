@@ -1,11 +1,7 @@
 import { Suspense, lazy, memo, useMemo } from 'react'
 import { Message, MessageContent } from '@/components/prompt-kit/message'
 import { useChatSettingsStore } from '@/app/preferences/app-preferences'
-import {
-  createSpecSplitter,
-  mayContainSpec,
-  type SpecBlock,
-} from './split-spec-text'
+import { createSpecSplitter, type SpecBlock } from './split-spec-text'
 import { useGenUIStore } from './genui-actions'
 import type { MessageContent as MessageContentPart } from '../chat/types'
 
@@ -43,7 +39,11 @@ const GenUIBlock = memo(function GenUIBlock({
           <div className="h-24 w-full animate-pulse rounded-xl bg-primary-100" />
         }
       >
-        <GenUIRenderer spec={block.spec} loading={streaming} />
+        <GenUIRenderer
+          spec={block.spec}
+          revision={block.revision}
+          loading={streaming}
+        />
       </Suspense>
     </div>
   )
@@ -84,7 +84,8 @@ export function AssistantAnswer({
   const userEnabled = useChatSettingsStore(
     (state) => state.settings.genuiEnabled,
   )
-  const genuiEnabled = serverEnabled && userEnabled
+  const accountEnabled = useGenUIStore((state) => state.userEnabled)
+  const genuiEnabled = serverEnabled && (accountEnabled ?? userEnabled)
 
   // Message rows are memoized on content equality upstream, so this only
   // recomputes when the answer content actually changed.
@@ -94,9 +95,7 @@ export function AssistantAnswer({
   const answerTexts: Array<string> = []
   for (const index of answerIndexesSorted) {
     const part = parts[index]
-    if (part && part.type === 'text') {
-      answerTexts.push(String(part.text ?? ''))
-    }
+    answerTexts.push(part?.type === 'text' ? String(part.text ?? '') : '')
   }
 
   // One splitter per answer instance: it remembers the text it already parsed,
@@ -106,20 +105,18 @@ export function AssistantAnswer({
     return createSpecSplitter()
   }, [])
 
-  const split = answerTexts.some(mayContainSpec)
-    ? splitter.split(answerTexts, !streaming)
-    : null
+  const split = splitter.split(answerTexts, !streaming)
 
   // Fast path: no GenUI involved — render each answer part as its own block,
   // exactly like before GenUI existed.
-  if (!split || !split.hasSpec) {
+  if (!split.hasSpec) {
     return (
       <>
-        {answerIndexesSorted.map((index) => {
+        {answerIndexesSorted.map((index, position) => {
           const part = parts[index]
           if (!part || part.type !== 'text') return null
           return (
-            <Message key={`text-${index}`}>
+            <Message key={`${position}-text-1`}>
               <MessageContent
                 markdown
                 blockRemoteImages={blockRemoteImages}
@@ -144,7 +141,7 @@ export function AssistantAnswer({
         if (segment.kind === 'text') {
           if (!segment.text.trim()) return null
           return (
-            <Message key={`text-${segment.part}-${segment.text.length}`}>
+            <Message key={`${segment.part}-${segment.id}`}>
               <MessageContent
                 markdown
                 blockRemoteImages={blockRemoteImages}
@@ -161,7 +158,7 @@ export function AssistantAnswer({
           <GenUIBlock
             key={segment.block.id}
             block={segment.block}
-            streaming={streaming}
+            streaming={segment.block.streaming}
           />
         )
       })}

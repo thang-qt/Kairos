@@ -67,6 +67,34 @@ describe('GenUIRenderer', function () {
     view.unmount()
   })
 
+  it('reconciles streamed state without resetting an edited control or remounting it', function () {
+    const base = [
+      '{"op":"add","path":"/root","value":"root"}',
+      '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{},"children":["slider","extra"]}}',
+      '{"op":"add","path":"/elements/slider","value":{"type":"Slider","props":{"label":"Amount","value":{"$bindState":"/amount"},"min":0,"max":10,"step":1},"children":[]}}',
+      '{"op":"add","path":"/elements/extra","value":{"type":"Text","props":{"content":{"$state":"/detail"}},"children":[]}}',
+      '{"op":"add","path":"/state","value":{"amount":1,"detail":"Before"}}',
+    ]
+    const view = render(
+      <GenUIRenderer spec={specFrom(base)} revision={1} loading />,
+    )
+    const slider = screen.getByRole('slider') as HTMLInputElement
+    fireEvent.change(slider, { target: { value: '7' } })
+    view.rerender(
+      <GenUIRenderer
+        spec={specFrom([
+          ...base,
+          '{"op":"replace","path":"/state","value":{"amount":3,"detail":"After"}}',
+        ])}
+        revision={2}
+      />,
+    )
+    expect(screen.getByRole('slider')).toBe(slider)
+    expect(slider.value).toBe('7')
+    expect(screen.getByText('After')).toBeTruthy()
+    view.unmount()
+  })
+
   it('runs send_message actions from generated buttons', function () {
     const sendFollowUp = vi.fn()
     useGenUIActionBridge.getState().setSendFollowUp(sendFollowUp)

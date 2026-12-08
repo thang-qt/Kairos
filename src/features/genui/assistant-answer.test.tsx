@@ -126,6 +126,7 @@ describe('AssistantAnswer', function () {
       '```spec',
       '{"op":"add","path":"/root","value":"root"}',
       '{"op":"add","path":"/elements/root","value":{"type":"Card","props":{"title":"Streaming card"},"children":[]}}',
+      '',
     ].join('\n')
     const parts = [textPart(partial)]
     const view = render(

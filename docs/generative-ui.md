@@ -59,11 +59,15 @@ User prompt
 ## Configuration
 
 - `GENUI_ENABLED` (default `true`) — server-side kill switch: appends the
-  catalog prompt to the system prompt and exposes `capabilities.genui.enabled`
+  GenUI instructions when the account has enabled them, and exposes `capabilities.genui.enabled`
   to the frontend.
-- Settings → Chat defaults → "Interactive responses" (`genuiEnabled` local
-  preference, default on) — per-user toggle. When either flag is off, any
-  ` ```spec ` fences are stripped and the answer renders as plain prose.
+- Settings → Chat defaults → "Interactive responses" (`genuiEnabled`, default on)
+  is stored in account preferences. If either flag is off, the server omits
+  GenUI guidance and removes new spec fences from streamed and persisted text.
+  The client also hides previously stored GenUI blocks.
+- `GENUI_PROMPT_MODE=skills` keeps the catalog and format contract on hand and
+  lets the model request a built-in composition or interaction guide.
+  The default is `full`. See [built-in skills](skills.md).
 
 ## Layout controls
 
@@ -79,6 +83,11 @@ User prompt
   let the agent size the interface instead of always spanning the message
   column (the chat wrapper caps the root at 1200px).
 
+- Stack, Row, Grid, Card and Box also support bounded width/height limits
+  and flex basis, grow and shrink. Heading and Text accept type, alignment and
+  ink tokens; layout fills and text tones can react to widget state without
+  passing arbitrary CSS to the renderer.
+
 ## Security model
 
 - Only components in `catalog.ts` can render; unknown types fall back to a
@@ -93,9 +102,12 @@ User prompt
   links open with `rel="noreferrer noopener"`. `$computed` resolves against
   pure functions only, and `expr` interprets expressions in a sandbox with
   fixed token/step/depth/length budgets; no eval, no globals, no network.
-- State watchers may only fire `setState`/`pushState`/`removeState`; bindings to
-  side-effect actions are stripped, so `send_message`, `open_link` and
-  `copy_text` require an actual user gesture.
+- Watchers can only `setState` on a literal path that does not overlap any
+  watched path. This prevents chained update cycles. Side-effect actions such
+  as `send_message`, `open_link` and `copy_text` require a user gesture.
+- Relative repeats and named-slot expansion count against the same graph
+  budget. Every local state update is checked before it is published. Incoming
+  state snapshots merge into untouched fields without replacing user edits.
 - Consequential actions can require a confirmation dialog via the element's
   `on` binding (`confirm: {...}`).
 
@@ -104,24 +116,18 @@ User prompt
 1. Add a component (zod props schema) to `src/features/genui/catalog.ts`.
 2. Implement it in `src/features/genui/registry.tsx`.
 3. Run `pnpm genui:prompt` to regenerate `internal/server/genui_catalog_prompt.txt`.
-   The generator also parses every example in the prompt guide and evaluates its
-   expressions, so a broken example fails the command instead of shipping.
+   It also parses the examples and verifies real outputs at multiple inputs,
+   so a valid-looking calculator with broken bindings fails generation.
 4. Add tests in `src/features/genui/`, then run `pnpm check` and
    `pnpm backend:check`.
 
 ## The prompt
 
-`internal/server/genui_catalog_prompt.txt` is generated, never hand-edited, and has
-two halves:
-
-| Half | Source | Purpose |
-| --- | --- | --- |
-| Visual communication | `scripts/genui-prompt-guide.md` | When an interface earns its place, how to compose it, several worked examples, and the case for answering in prose |
-| Catalog and syntax | `json-render`'s `catalog.prompt()`, plus `genuiCustomRules` in `catalog.ts` | Component reference, patch format, expressions, state bindings |
-
-`scripts/gen-genui-catalog.mjs` prepends the guide, rewrites the handful of library
-instructions written for application generation (it warns rather than failing if a
-future `json-render` release moves them), and validates the examples first.
+The checked-in `internal/server/genui_catalog_prompt.txt` is generated, never
+hand-edited. The [visual guide](../scripts/genui-prompt-guide.md) covers when and
+how to draw. The generator owns the stream and state contract and imports only
+the component/action vocabulary from json-render. It does not inherit the
+library's application-generator rules or examples.
 
 ## Evaluating generated UI
 

@@ -201,10 +201,10 @@ Live runs are for humans with credentials and are refused when `CI` is set.
 ## Keeping the parser replica honest
 
 `lib/spec-parser.mjs` mirrors `src/features/genui/split-spec-text.ts`:
-the same fence opener (`trimmed.startsWith('```spec')`), closer (`trimmed === '```'`),
+the same fence opener (a complete line equal to ` `spec ``), closer (`trimmed === '``'`),
 `/root|/elements|/state` path restriction, forbidden prototype segments, allowed
 ops (`add remove replace move copy test`), 64 KiB patch cap, 4000 patches,
-400 elements, depth 24, 5000 expanded nodes, 1000 repeat items, and 12 blocks —
+400 elements, depth 24, 5000 expanded work units including nested repeats and named slots, 1000 items per repeat, and 12 blocks —
 plus the single "loose" block that collects patches written outside a fence.
 
 If those budgets change in `split-spec-text.ts`, change `LIMITS` here in the same
@@ -221,3 +221,72 @@ One deliberate difference: after a block overflows, the real parser drops the
 spec, while the scorer still reports the tree the patches had produced. That is
 diagnostics, not a claim about rendering — the reason text always says the
 renderer would refuse the block.
+
+## Browser quality and blinded review
+
+Install the normal project dependencies. Install Playwright locally (or set
+`GENUI_PLAYWRIGHT_MODULE` to an existing installation) and a Chromium browser
+(`playwright install chromium`, or set `GENUI_CHROMIUM_PATH`). This runs the real
+Kairos answer renderer in an isolated, localhost-only Vite fixture; it does
+not start or sign in to Kairos, and browser requests to external hosts are blocked.
+
+```bash
+node scripts/genui-eval/browser.mjs --out /tmp/genui-browser-fixtures
+node scripts/genui-eval/browser.mjs /path/to/model-A/run /path/to/model-B/run \
+  --out /tmp/genui-browser-comparison
+```
+
+The harness checks single-character delivery, seeded random boundaries versus
+a one-chunk replay, and screenshots at 1280px and 390px. Its staged calculator
+changes bound inputs using the actual slider and checks the numerical result at
+four points. A subsequent model patch must not overwrite the edited input, but
+must still update a different, untouched input. Prose after the fence has to
+show up before newline/end-of-stream. The smoke case also checks no horizontal
+overflow and that substantive UI paints before the stream finishes (two
+animation frames after a visible, non-skeleton widget is observed).
+
+`browser-report.json` records DOM equivalence, viewport overflow, runtime
+errors and first-visible latency. Default latency is **local replay**, not
+provider inference latency. An opt-in `--recorded-timing` replay uses text
+delta offsets/timestamps from live recordings to preserve recorded delivery
+pace. That adds runtime roughly equal to the recorded generations and is still
+not a browser measurement of the original network session.
+
+Review only the `blind/` directory (random labels, user prompt, desktop and
+mobile screenshots). Keep `blind-key.json` with the experiment operator until
+the ratings are locked. For each answer record:
+
+| Score | Visual quality                                                  | Usefulness                                                                  |
+| ----- | --------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 1     | Broken, unreadable, or distracting                              | Wrong, misleading, or misses the task                                       |
+| 2     | Legible parts, poor hierarchy or mobile clipping                | Partial, static where interaction matters, or missing evidence              |
+| 3     | Clear at both widths; generic or uneven                         | Gets the main answer right, some work left for the reader                   |
+| 4     | Clear hierarchy, proportion, labels, and responsive composition | Answer is grounded and actionable; controls clarify the question            |
+| 5     | Deliberate composition with strong readability at both widths   | Enables an insight or decision prose alone would not, with correct behavior |
+
+Record numerical/grounding errors as a separate pass/fail, alongside one brief
+reason. A prose-only answer should not be penalized for having no widget.
+If reviewing two models, compare matched prompts and summarize median scores,
+ties and per-category failure counts after revealing the key. A screenshot
+cannot establish interaction correctness; that evidence comes from the browser
+assertions or a recorded hands-on human review.
+
+For a reproducible comparison, first capture the same baseline prompt revision
+for **both** models and use matching generation settings. Include equivalent
+input budgets by using the exact same prompt file and corpus; recorded usage
+reports actual input and completion tokens reported by each provider.
+
+```bash
+git show 9c8d5f7:internal/server/genui_catalog_prompt.txt > /tmp/genui-baseline.txt
+# Set GENUI_EVAL_BASE_URL and credentials through the authorized local environment.
+# Run once per exact model ID by setting GENUI_EVAL_MODEL for each run.
+node scripts/genui-eval/run.mjs --system-prompt /tmp/genui-baseline.txt \
+  --max-tokens 8192 --temperature 0 --top-p 1 --out /tmp/genui-live
+```
+
+The run metadata records requested and returned model IDs, the SHA-256 of the
+prompt bytes sent, corpus hash, output token budget, generation settings and
+stream mode. Use `--token-field max_completion_tokens` when appropriate for
+the chosen compatible provider; do not compare runs with different effective
+budgets without noting it. Use `--dry-run` to validate configuration without
+sending a request, or `--replay` to use fixtures without a live model.

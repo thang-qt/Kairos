@@ -48,6 +48,8 @@ export type ChangePasswordPayload = {
 }
 
 export type UserPreferences = {
+  genuiEnabled?: boolean
+  genuiConfigured?: boolean
   useSystemProviders: boolean
   defaultModelId?: string
   autoGenerateTitle: boolean
@@ -152,6 +154,8 @@ export type UpdateProviderPayload = {
 }
 
 export type UpdatePreferencesPayload = {
+  genuiEnabled?: boolean
+  genuiOnlyIfUnset?: boolean
   useSystemProviders?: boolean
   defaultModelId?: string
   autoGenerateTitle?: boolean

@@ -242,7 +242,8 @@ function asNumber(value: unknown): number {
 }
 
 function gapStyle(gap: number | null | undefined): CSSProperties | undefined {
-  return typeof gap === 'number' && Number.isFinite(gap) ? { gap } : undefined
+  const size = clampSize(gap, 0, 64)
+  return size === null ? undefined : { gap: size }
 }
 
 // width: 'full' (default) spans the parent, 'auto' shrink-wraps to content, or
@@ -264,6 +265,66 @@ function sizingStyle(
   }
   return style
 }
+
+type LayoutSizing = {
+  width?: 'full' | 'auto' | number | null
+  maxWidth?: number | null
+  minWidth?: number | null
+  height?: number | null
+  minHeight?: number | null
+  maxHeight?: number | null
+  flexBasis?: number | null
+  flexGrow?: number | null
+  flexShrink?: number | null
+}
+
+function layoutStyle(props: LayoutSizing): CSSProperties {
+  const style = sizingStyle(props.width, props.maxWidth)
+  const minWidth = clampSize(props.minWidth, 0, 1200)
+  const height = clampSize(props.height, 0, 1200)
+  const minHeight = clampSize(props.minHeight, 0, 1200)
+  const maxHeight = clampSize(props.maxHeight, 0, 1200)
+  const flexBasis = clampSize(props.flexBasis, 0, 1200)
+  if (minWidth !== null) {
+    style.minWidth = `min(100%, ${Math.min(minWidth, Number(style.maxWidth ?? 1200))}px)`
+  }
+  if (height !== null) style.height = height
+  if (minHeight !== null) style.minHeight = minHeight
+  if (maxHeight !== null) style.maxHeight = Math.max(minHeight ?? 0, maxHeight)
+  if (flexBasis !== null) style.flexBasis = flexBasis
+  if (typeof props.flexGrow === 'number' && Number.isFinite(props.flexGrow))
+    style.flexGrow = Math.max(0, Math.min(8, props.flexGrow))
+  if (typeof props.flexShrink === 'number' && Number.isFinite(props.flexShrink))
+    style.flexShrink = Math.max(0, Math.min(8, props.flexShrink))
+  return style
+}
+
+const layoutFillClass = {
+  surface: 'bg-primary-50',
+  subtle: 'bg-primary-100',
+  accent: 'bg-primary-200',
+} as const
+
+const textToneClass = {
+  neutral: 'text-primary-900',
+  muted: 'text-primary-600',
+  accent: 'text-primary-700',
+  strong: 'text-primary-950',
+} as const
+
+const textAlignClass = {
+  start: 'text-start',
+  center: 'text-center',
+  end: 'text-end',
+} as const
+
+const textSizeClass = {
+  xs: 'text-xs',
+  sm: 'text-sm',
+  md: '',
+  lg: 'text-base',
+  xl: 'text-xl',
+} as const
 
 const paddingClass = {
   none: 'p-0',
@@ -423,9 +484,29 @@ type ChartProps = {
   height: number | null
 }
 
+// Allow declarative paint without letting a generated series fetch an SVG
+// paint server or inject CSS. State may still switch between these colors.
+function safeChartPaint(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  return /^(?:#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})|var\(--color-primary-(?:50|100|200|300|400|500|600|700|800|900|950)\))$/i.test(
+    value,
+  )
+    ? value
+    : undefined
+}
+
 function baseChartProps(props: ChartProps) {
   const rows = asRows(props.data)
-  const series = (props.series ?? []).filter((s) => typeof s.key === 'string')
+  const series = Array.isArray(props.series)
+    ? props.series
+        .filter((s) => s && typeof s.key === 'string')
+        .slice(0, 12)
+        .map((s) => ({
+          key: s.key,
+          label: s.label,
+          color: safeChartPaint(s.color),
+        }))
+    : []
   return { rows, series }
 }
 
@@ -525,12 +606,13 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
           'flex min-w-0',
           props.direction === 'horizontal' ? 'flex-row' : 'flex-col',
           props.padding && paddingClass[props.padding],
+          props.fillTone && layoutFillClass[props.fillTone],
           props.align && alignClass[props.align],
           props.justify && justifyClass[props.justify],
         )}
         style={{
           ...gapStyle(props.gap),
-          ...sizingStyle(props.width, props.maxWidth),
+          ...layoutStyle(props),
         }}
       >
         {children}
@@ -542,12 +624,13 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
           'flex min-w-0 flex-row',
           props.wrap && 'flex-wrap',
           props.padding && paddingClass[props.padding],
+          props.fillTone && layoutFillClass[props.fillTone],
           props.align && alignClass[props.align],
           props.justify && justifyClass[props.justify],
         )}
         style={{
           ...gapStyle(props.gap),
-          ...sizingStyle(props.width, props.maxWidth),
+          ...layoutStyle(props),
         }}
       >
         {children}
@@ -561,13 +644,15 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
         className={cn(
           '@container min-w-0',
           props.padding && paddingClass[props.padding],
+          props.fillTone && layoutFillClass[props.fillTone],
         )}
-        style={sizingStyle(props.width, props.maxWidth)}
+        style={layoutStyle(props)}
       >
         <div
           className={cn(
             'grid min-w-0',
             gridColumnsClass(gridColumnCount(props)),
+            props.align && alignClass[props.align],
           )}
           style={gapStyle(props.gap)}
         >
@@ -590,8 +675,9 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
                 'rounded-xl border border-primary-200',
                 props.variant === 'subtle' ? 'bg-primary-100' : 'bg-primary-50',
               ),
+            props.fillTone && layoutFillClass[props.fillTone],
           )}
-          style={sizingStyle(props.width, props.maxWidth)}
+          style={layoutStyle(props)}
         >
           {(props.title || props.description) && (
             <div
@@ -637,10 +723,11 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
             bordered && 'border border-primary-200',
             surface === 'subtle' && 'bg-primary-100',
             surface === 'surface' && 'bg-primary-50',
+            props.fillTone && layoutFillClass[props.fillTone],
             props.clipChildren && 'overflow-hidden',
           )}
           style={{
-            ...sizingStyle(props.width, props.maxWidth),
+            ...layoutStyle(props),
             ...aspectRatioStyle(props.aspectRatio),
           }}
         >
@@ -650,20 +737,26 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
     },
     Divider: () => <div className="h-px w-full bg-primary-200" />,
     Spacer: ({ props }) => (
-      <div
-        style={{ height: typeof props.size === 'number' ? props.size : 8 }}
-      />
+      <div style={{ height: clampSize(props.size, 0, 240) ?? 8 }} />
     ),
 
     // -------------------------------------------------------------- typography
     Heading: ({ props }) => {
       const level = props.level ?? '2'
       const className = cn(
-        'text-balance font-medium text-primary-900',
-        level === '1' && 'text-xl',
-        level === '2' && 'text-lg',
-        level === '3' && 'text-base',
-        level === '4' && 'text-sm',
+        'text-balance',
+        props.weight === 'regular' ? 'font-normal' : 'font-medium',
+        textToneClass[props.tone ?? 'neutral'],
+        props.align && textAlignClass[props.align],
+        props.family === 'mono' && 'font-mono tabular-nums',
+        props.size
+          ? textSizeClass[props.size]
+          : {
+              '1': 'text-xl',
+              '2': 'text-lg',
+              '3': 'text-base',
+              '4': 'text-sm',
+            }[level],
       )
       switch (level) {
         case '1':
@@ -682,11 +775,12 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
       // Remote images stay blocked: generated text must not start requests.
       <Markdown
         className={cn(
-          'text-pretty text-primary-900',
-          props.muted && 'text-primary-600',
-          // md (default) inherits the surrounding chat text size.
-          props.size === 'sm' && 'text-sm',
-          props.size === 'lg' && 'text-base',
+          'text-pretty',
+          textToneClass[props.tone ?? (props.muted ? 'muted' : 'neutral')],
+          props.align && textAlignClass[props.align],
+          props.weight === 'medium' && 'font-medium',
+          props.family === 'mono' && 'font-mono tabular-nums',
+          props.size && textSizeClass[props.size],
         )}
         blockRemoteImages
       >
@@ -1083,30 +1177,30 @@ export const { registry, handlers } = defineRegistry(genuiCatalog, {
             margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
           >
             {axis.grid}
+            {/* Recharts 2 needs direct axis children with React 19. */}
             {horizontal ? (
-              <>
-                <XAxis
-                  type="number"
-                  tickLine={false}
-                  axisLine={false}
-                  fontSize={12}
-                  tick={{ fill: axis.tickFill }}
-                />
-                <YAxis
-                  type="category"
-                  dataKey={props.xKey}
-                  tickLine={false}
-                  axisLine={false}
-                  fontSize={12}
-                  width={64}
-                  tick={{ fill: axis.tickFill }}
-                />
-              </>
+              <XAxis
+                type="number"
+                tickLine={false}
+                axisLine={false}
+                fontSize={12}
+                tick={{ fill: axis.tickFill }}
+              />
             ) : (
-              <>
-                {axis.xAxis}
-                {axis.yAxis}
-              </>
+              axis.xAxis
+            )}
+            {horizontal ? (
+              <YAxis
+                type="category"
+                dataKey={props.xKey}
+                tickLine={false}
+                axisLine={false}
+                fontSize={12}
+                width={64}
+                tick={{ fill: axis.tickFill }}
+              />
+            ) : (
+              axis.yAxis
             )}
             {axis.tooltip}
             {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}

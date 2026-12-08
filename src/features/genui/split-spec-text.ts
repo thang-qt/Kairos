@@ -1,6 +1,9 @@
 import {
   applySpecPatch,
   parseSpecStreamLine,
+  getByPath,
+  resolveRepeatItemStatePath,
+  resolveRepeatStatePath,
   type Spec,
   type SpecStreamLine,
   type UIElement,
@@ -28,6 +31,7 @@ export type AssistantSegment =
 export type SpecBlock = {
   /** Stable for the life of the fence, so React state survives streaming. */
   id: string
+  revision: number
   /** The block's own spec, or null while it has nothing renderable yet. */
   spec: Spec | null
   /** Patches can still arrive for this fence while the answer streams. */
@@ -91,6 +95,7 @@ function isSafePatch(patch: SpecStreamLine): boolean {
   if (segments.some((segment) => FORBIDDEN_SEGMENTS.has(segment))) return false
   if (typeof patch.from === 'string') {
     if (!/^\/(root|elements|state)(\/|$)/.test(patch.from)) return false
+    if (patch.path.startsWith(patch.from + '/')) return false
     if (
       patch.from.split('/').some((segment) => FORBIDDEN_SEGMENTS.has(segment))
     ) {
@@ -107,123 +112,149 @@ function isSafePatch(patch: SpecStreamLine): boolean {
   return true
 }
 
-type SpecGraph = {
-  /** Deepest element path in the tree. */
-  depth: number
-  /** Nodes the renderer would mount once `repeat` is expanded. */
-  expanded: number
-  /** A child references one of its own ancestors, so the tree recurses. */
-  cyclic: boolean
-  /** Set when the walk had to stop early to stay bounded. */
-  runaway: boolean
-}
+/** Validate the actual render tree, including relative repeats and named slots. */
+export function isWithinGenUITreeBudget(
+  spec: Spec,
+  state: Spec['state'] = spec.state,
+): boolean {
+  const elements = spec.elements ?? {}
+  const path = new Set<string>()
+  let work = 0
 
-/** Resolve a JSON Pointer against the spec state (arrays supported). */
-function readStatePointer(state: unknown, pointer: string): unknown {
-  let current: unknown = state
-  for (const segment of pointer.split('/').slice(1)) {
-    if (current === null || typeof current !== 'object') return undefined
-    const key = segment.replace(/~1/g, '/').replace(/~0/g, '~')
-    current = (current as Record<string, unknown>)[key]
-  }
-  return current
-}
-
-/**
- * How many times an element's children are repeated. `{ $item }` paths read an
- * array that only exists inside a parent's repeat scope, so they cannot be
- * sized here; the enclosing multiplier still accounts for them.
- */
-function repeatFactor(element: UIElement | undefined, state: unknown): number {
-  const statePath = element?.repeat?.statePath
-  if (typeof statePath !== 'string') return 1
-  const value = readStatePointer(state, statePath)
-  if (!Array.isArray(value)) return 1
-  return Math.max(1, Math.min(value.length, MAX_REPEAT_ITEMS))
-}
-
-/**
- * Measures the spec as a tree rather than as a key set: cycles are rejected
- * outright and budget checks count the nodes that would actually render, so a
- * small element map cannot expand into a pathological list.
- */
-function measureSpecGraph(spec: Spec): SpecGraph {
-  const elements = (spec.elements ?? {}) as Record<
-    string,
-    UIElement | undefined
-  >
-  const graph: SpecGraph = {
-    depth: 0,
-    expanded: 0,
-    cyclic: false,
-    runaway: false,
-  }
-  const path: Array<string> = []
-
-  function walk(key: string, depth: number, multiplier: number) {
-    if (graph.cyclic || graph.runaway) return
-    if (path.includes(key)) {
-      graph.cyclic = true
-      return
-    }
-    const element = elements[key]
-    if (!element) return
-    graph.depth = Math.max(graph.depth, depth)
-    if (depth > MAX_SPEC_DEPTH) return
-    const scale = multiplier * repeatFactor(element, spec.state)
-    graph.expanded += scale
-    if (graph.expanded > MAX_EXPANDED_NODES) {
-      graph.runaway = true
-      return
-    }
-    path.push(key)
-    const children = Array.isArray(element.children) ? element.children : []
-    for (const child of children) {
-      if (typeof child === 'string') walk(child, depth + 1, scale)
-    }
-    path.pop()
-  }
-
-  if (typeof spec.root === 'string' && spec.root) walk(spec.root, 1, 1)
-  return graph
-}
-
-/** Actions a watcher may fire: local state edits only, never side effects. */
-const WATCH_SAFE_ACTIONS = new Set(['setState', 'pushState', 'removeState'])
-
-/**
- * Watchers fire automatically whenever watched state changes, so they must
- * never reach actions that leave the interface: `send_message` starts another
- * inference, `open_link` navigates, `copy_text` writes the clipboard. Those
- * stay bound to real user events (`on.press`), where intent is explicit.
- */
-function sanitizeWatchActions(spec: Spec): void {
-  const elements = (spec.elements ?? {}) as Record<
-    string,
-    UIElement | undefined
-  >
-  for (const element of Object.values(elements)) {
-    if (!element?.watch) continue
-    for (const [statePath, binding] of Object.entries(element.watch)) {
-      const bindings = Array.isArray(binding) ? binding : [binding]
-      const safe = bindings.filter((entry) =>
-        WATCH_SAFE_ACTIONS.has(entry.action),
+  function visitChildren(
+    children: unknown,
+    depth: number,
+    base?: string,
+  ): boolean {
+    if (children === undefined) return true
+    return (
+      Array.isArray(children) &&
+      children.every(
+        (child) => typeof child === 'string' && visit(child, depth, base),
       )
-      if (safe.length === bindings.length) continue
-      if (safe.length === 0) {
-        delete element.watch[statePath]
-      } else {
-        element.watch[statePath] = safe
-      }
-    }
-    if (Object.keys(element.watch).length === 0) delete element.watch
+    )
   }
+
+  function visit(key: string, depth: number, base?: string): boolean {
+    if (++work > MAX_EXPANDED_NODES || path.has(key) || depth > MAX_SPEC_DEPTH)
+      return false
+    if (!Object.hasOwn(elements, key)) return true
+    const element = elements[key]
+    if (!element || typeof element !== 'object') return false
+    path.add(key)
+    if (element.repeat) {
+      const source = element.repeat.statePath
+      if (
+        typeof source !== 'string' &&
+        (!source || typeof source.$item !== 'string')
+      )
+        return false
+      const pointer = resolveRepeatStatePath(element.repeat.statePath, base)
+      const items =
+        pointer === undefined ? undefined : getByPath(state, pointer)
+      if (items != null && !Array.isArray(items)) return false
+      if (items && pointer !== undefined) {
+        if (items.length > MAX_REPEAT_ITEMS) return false
+        for (let index = 0; index < items.length; index += 1) {
+          if (
+            ++work > MAX_EXPANDED_NODES ||
+            !visitChildren(
+              element.children,
+              depth + 1,
+              resolveRepeatItemStatePath(pointer, index),
+            )
+          )
+            return false
+        }
+      }
+    } else if (!visitChildren(element.children, depth + 1, base)) {
+      return false
+    }
+    for (const children of Object.values(element.slots ?? {})) {
+      if (!visitChildren(children, depth + 1, base)) return false
+    }
+    path.delete(key)
+    return true
+  }
+
+  return !spec.root || visit(spec.root, 1)
+}
+
+const WATCH_SAFE_ACTIONS = new Set(['setState'])
+
+function isWatchPointer(value: unknown): value is string {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    value.length > 1024
+  )
+    return false
+  return value
+    .slice(1)
+    .split('/')
+    .every(
+      (segment) =>
+        /^(?:[a-zA-Z_$][a-zA-Z_$0-9-]*|0|[1-9][0-9]*)$/.test(segment) &&
+        !FORBIDDEN_SEGMENTS.has(segment),
+    )
+}
+
+function overlaps(left: string, right: string): boolean {
+  return (
+    left === right ||
+    left.startsWith(right + '/') ||
+    right.startsWith(left + '/')
+  )
+}
+
+/** A watcher can write only to a literal path no watcher reads (including ancestors).
+ * This preserves one-hop local responses without relying on effect or action ordering.
+ */
+export function sanitizeGenUIWatchers(spec: Spec): Spec {
+  const elements = { ...spec.elements }
+  const sources = new Set<string>()
+  for (const element of Object.values(elements)) {
+    for (const path of Object.keys(element?.watch ?? {})) {
+      if (isWatchPointer(path)) sources.add(path)
+    }
+  }
+  let budget = 24
+  for (const [key, element] of Object.entries(elements)) {
+    if (!element?.watch) continue
+    const watch: NonNullable<UIElement['watch']> = {}
+    for (const [path, binding] of Object.entries(element.watch)) {
+      if (!isWatchPointer(path)) continue
+      const entries = Array.isArray(binding) ? binding : [binding]
+      const safe = entries.filter((entry) => {
+        if (budget <= 0 || !entry || !WATCH_SAFE_ACTIONS.has(entry.action))
+          return false
+        const target = entry.params?.statePath
+        if (
+          !isWatchPointer(target) ||
+          [...sources].some((source) => overlaps(source, target))
+        )
+          return false
+        if ('onSuccess' in entry || 'onError' in entry || 'confirm' in entry)
+          return false
+        budget -= 1
+        return true
+      })
+      if (safe.length > 0)
+        watch[path] = Array.isArray(binding) ? safe : safe[0]!
+    }
+    elements[key] = {
+      ...element,
+      watch: Object.keys(watch).length ? watch : undefined,
+    }
+  }
+  return { ...spec, elements }
 }
 
 type BlockState = {
   id: string
   spec: Spec
   patchCount: number
+  revision: number
   overflow: boolean
   closed: boolean
   /** Raw fence body, kept so unusable fences can fall back to prose. */
@@ -249,6 +280,8 @@ type SplitterState = {
   parts: Array<PartState | undefined>
   /** Fence state is shared across parts: a fence may span content entries. */
   inFence: boolean
+  markdownFence: string | null
+  nextRevision: () => number
   current: BlockState | null
   loose: BlockState | null
   blockCount: number
@@ -258,7 +291,11 @@ type SplitterState = {
 
 function isEmptySpec(spec: Spec): boolean {
   const root = spec.root
-  return typeof root !== 'string' || !root || !spec.elements?.[root]
+  return (
+    typeof root !== 'string' ||
+    !root ||
+    !Object.hasOwn(spec.elements ?? {}, root)
+  )
 }
 
 /**
@@ -269,19 +306,15 @@ function publishBlock(block: BlockState): SpecBlock {
   if (block.published) return block.published
   let spec: Spec | null = null
   if (!block.overflow) {
-    // Watchers are re-sanitized here because patches can replace an element
-    // wholesale after the fence was parsed.
-    sanitizeWatchActions(block.spec)
     if (!isEmptySpec(block.spec)) {
-      spec = {
-        root: block.spec.root,
-        elements: block.spec.elements ?? {},
-        state: block.spec.state,
-      }
+      // The library's patch applier mutates nested objects. Never expose its
+      // working tree to a mounted renderer or to state reconciliation.
+      spec = sanitizeGenUIWatchers(structuredClone(block.spec))
     }
   }
   block.published = {
     id: block.id,
+    revision: block.revision,
     spec,
     streaming: !block.closed,
     overflow: block.overflow,
@@ -294,6 +327,7 @@ function createBlock(id: string): BlockState {
     id,
     spec: { root: '', elements: {} },
     patchCount: 0,
+    revision: 0,
     overflow: false,
     closed: false,
     raw: '',
@@ -301,27 +335,62 @@ function createBlock(id: string): BlockState {
   }
 }
 
-function applyBlockPatch(block: BlockState, patch: SpecStreamLine): void {
+function fitsWireBudget(value: unknown): boolean {
+  let remaining = MAX_TOTAL_TEXT_BYTES
+  function visit(entry: unknown, depth: number): boolean {
+    if (depth > 40 || (remaining -= 8) < 0) return false
+    if (typeof entry === 'string') return (remaining -= entry.length) >= 0
+    if (entry && typeof entry === 'object') {
+      if (Array.isArray(entry) && entry.length > 5000) return false
+      for (const key in entry) {
+        if (!Object.hasOwn(entry, key)) continue
+        if (
+          FORBIDDEN_SEGMENTS.has(key) ||
+          (remaining -= key.length) < 0 ||
+          !visit((entry as Record<string, unknown>)[key], depth + 1)
+        )
+          return false
+      }
+    }
+    return true
+  }
+  return visit(value, 0)
+}
+
+function applyBlockPatch(
+  block: BlockState,
+  patch: SpecStreamLine,
+  nextRevision: () => number,
+): void {
   if (block.overflow) return
   block.patchCount += 1
+  block.revision = nextRevision()
   if (block.patchCount > MAX_PATCHES || !isSafePatch(patch)) {
     block.overflow = true
     block.published = null
     return
   }
   try {
-    applySpecPatch(block.spec, patch)
+    if (patch.op === 'copy' && typeof patch.from === 'string') {
+      const value = getByPath(block.spec, patch.from)
+      if (value === undefined) return
+      applySpecPatch(block.spec, {
+        op: 'add',
+        path: patch.path,
+        value: structuredClone(value),
+      })
+    } else {
+      applySpecPatch(block.spec, patch)
+    }
   } catch {
     // A malformed patch must never break rendering; skip it.
     return
   }
   const elementCount = Object.keys(block.spec.elements ?? {}).length
-  const graph = measureSpecGraph(block.spec)
   if (
     elementCount > MAX_ELEMENTS ||
-    graph.cyclic ||
-    graph.runaway ||
-    graph.depth > MAX_SPEC_DEPTH
+    !fitsWireBudget(block.spec) ||
+    !isWithinGenUITreeBudget(block.spec)
   ) {
     block.overflow = true
   }
@@ -374,7 +443,13 @@ function processLine(
   line: string,
 ): void {
   const trimmed = line.trim()
-  if (!state.inFence && trimmed.startsWith('```spec')) {
+  if (state.markdownFence) {
+    const marker = /^(?:`{3,}|~{3,})$/.exec(trimmed)?.[0]
+    if (marker?.startsWith(state.markdownFence)) state.markdownFence = null
+    pushText(state, part, line)
+    return
+  }
+  if (!state.inFence && trimmed === '```spec') {
     state.inFence = true
     openBlock(state, part)
     return
@@ -393,12 +468,18 @@ function processLine(
     // half-written patch line is simply dropped.
     const patch = parseSpecStreamLine(trimmed)
     if (patch && state.current) {
-      applyBlockPatch(state.current, patch)
+      applyBlockPatch(state.current, patch, state.nextRevision)
       return
     }
     if (state.current && state.current.raw.length < MAX_PATCH_BYTES) {
       state.current.raw += `${line}\n`
     }
+    return
+  }
+  const markdownMarker = /^(?:`{3,}|~{3,})/.exec(trimmed)?.[0]
+  if (markdownMarker) {
+    state.markdownFence = markdownMarker
+    pushText(state, part, line)
     return
   }
   if (!trimmed) {
@@ -409,10 +490,15 @@ function processLine(
   // fence); anything else is prose.
   const patch = parseSpecStreamLine(trimmed)
   if (patch) {
-    applyBlockPatch(ensureLooseBlock(state, part), patch)
+    applyBlockPatch(ensureLooseBlock(state, part), patch, state.nextRevision)
     return
   }
   pushText(state, part, line)
+}
+
+function isPendingSpecMarker(line: string): boolean {
+  const trimmed = line.trim()
+  return trimmed.length > 0 && '```spec'.startsWith(trimmed)
 }
 
 function assemble(state: SplitterState): SplitAssistantTextResult {
@@ -422,9 +508,24 @@ function assemble(state: SplitterState): SplitAssistantTextResult {
   for (let index = 0; index < state.parts.length; index += 1) {
     const part = state.parts[index]
     if (!part) continue
+    const tail = index === state.parts.length - 1 ? part.buffer : ''
+    const pendingMarker =
+      !state.inFence && !state.markdownFence && isPendingSpecMarker(tail)
+    hasSpec ||= pendingMarker
+    const visibleTail =
+      !state.inFence &&
+      !pendingMarker &&
+      (state.markdownFence || !/^\s*\{\s*(?:"op"|"path")/.test(tail)) &&
+      !state.textOverflow
+        ? tail.slice(0, MAX_TOTAL_TEXT_BYTES - state.textBytes)
+        : ''
+    const last = part.pieces.at(-1)
     for (const piece of part.pieces) {
       if (piece.kind === 'text') {
-        const text = piece.text.replace(/\n+$/, '')
+        const text = (piece.text + (piece === last ? visibleTail : '')).replace(
+          /\n+$/,
+          '',
+        )
         if (!text.trim()) continue
         segments.push({ kind: 'text', id: piece.id, text, part: index })
         continue
@@ -457,14 +558,24 @@ function assemble(state: SplitterState): SplitAssistantTextResult {
       if (!block.spec && !block.overflow) continue
       segments.push({ kind: 'spec', part: index, block })
     }
+    if (last?.kind !== 'text' && visibleTail.trim()) {
+      segments.push({
+        kind: 'text',
+        id: `text-${part.textCount + 1}`,
+        text: visibleTail,
+        part: index,
+      })
+    }
   }
   return { segments, hasSpec, overflow }
 }
 
-function createState(): SplitterState {
+function createState(nextRevision: () => number): SplitterState {
   return {
     parts: [],
     inFence: false,
+    markdownFence: null,
+    nextRevision,
     current: null,
     loose: null,
     blockCount: 0,
@@ -478,22 +589,44 @@ function createState(): SplitterState {
  * previous call, so a long answer costs nothing extra per render, and each
  * ```spec fence becomes an independent block with its own tree and state.
  *
- * `final` releases the last unterminated line: while streaming, a partial line
- * is held back so half-written prose or JSON never renders.
+ * Keep the last line uncommitted until its newline or EOF. Prose on that
+ * line is previewed unless it might be a GenUI marker or patch.
  */
 export function createSpecSplitter(): SpecSplitter {
-  const state = createState()
+  let revision = 0
+  function nextRevision() {
+    revision += 1
+    return revision
+  }
+  let state = createState(nextRevision)
+  let ended = false
 
   function split(
     parts: ReadonlyArray<string>,
     final = false,
   ): SplitAssistantTextResult {
+    if (
+      (ended &&
+        (!final ||
+          parts.length !== state.parts.length ||
+          state.parts.some((part, index) => part?.text !== parts[index]))) ||
+      parts.length < state.parts.length ||
+      state.parts.some(
+        (part, index) =>
+          part &&
+          ((!parts[index]?.startsWith(part.text) &&
+            parts[index] !== part.text) ||
+            (index < state.parts.length - 1 && parts[index] !== part.text)),
+      )
+    ) {
+      state = createState(nextRevision)
+      ended = false
+    }
+    if (ended) return assemble(state)
     for (let index = 0; index < parts.length; index += 1) {
       const text = typeof parts[index] === 'string' ? parts[index] : ''
       let part = state.parts[index]
-      // A part that shrank or changed identity means the caller switched to a
-      // different message: reparse that part from scratch.
-      if (!part || !text.startsWith(part.text)) {
+      if (!part) {
         part = { text: '', buffer: '', pieces: [], textCount: 0 }
         state.parts[index] = part
       }
@@ -503,24 +636,26 @@ export function createSpecSplitter(): SpecSplitter {
         current.text = text
       }
       const lines = current.buffer.split('\n')
-      if (final) {
+      if (final || index < parts.length - 1) {
+        if (lines.at(-1) === '') lines.pop()
         current.buffer = ''
       } else {
         current.buffer = lines.pop() ?? ''
       }
       for (const line of lines) processLine(state, current, line)
-      // A complete patch line (or fence marker) is applied as soon as it
-      // arrives even without its newline; anything else waits, so a
-      // half-written line never renders as prose. This runs after the
-      // complete lines so a fence opener is always seen first.
-      if (!final) {
-        const tail = current.buffer.trim()
-        if (tail && (tail.startsWith('```') || parseSpecStreamLine(tail))) {
-          processLine(state, current, current.buffer)
-          current.buffer = ''
+      if (current.buffer.length > MAX_TOTAL_TEXT_BYTES) {
+        state.textOverflow = true
+        if (state.current) {
+          state.current.overflow = true
+          state.current.published = null
         }
       }
     }
+    if (final && state.current) {
+      state.current.closed = true
+      state.current.published = null
+    }
+    ended = final
     return assemble(state)
   }
 

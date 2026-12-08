@@ -117,10 +117,28 @@ export function ChatSettingsPanel() {
         >
           <Switch
             aria-label="Interactive responses"
-            checked={localSettings.genuiEnabled && serverGenuiEnabled}
-            disabled={!serverGenuiEnabled}
+            checked={
+              ((preferences?.genuiConfigured
+                ? preferences.genuiEnabled
+                : undefined) ??
+                localSettings.genuiEnabled) &&
+              serverGenuiEnabled
+            }
+            disabled={
+              !serverGenuiEnabled ||
+              !preferences ||
+              preferencesMutation.isPending
+            }
             onCheckedChange={(checked) =>
-              updateLocalSettings({ genuiEnabled: checked })
+              preferencesMutation.mutate(
+                { genuiEnabled: checked },
+                {
+                  onSuccess: (saved) =>
+                    updateLocalSettings({
+                      genuiEnabled: saved.genuiEnabled ?? checked,
+                    }),
+                },
+              )
             }
           />
         </SettingsRow>

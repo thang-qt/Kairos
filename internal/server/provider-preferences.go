@@ -20,13 +20,15 @@ func (service *ProviderService) GetPreferences(
 	var preferences UserPreferences
 	var defaultModel sql.NullString
 	var titleGenerationModelID sql.NullString
+	var genUIEnabled sql.NullBool
 	err := service.db.QueryRowContext(ctx, `
 		SELECT
 			use_system_providers,
 			default_model_id,
 			auto_generate_title,
 			use_separate_title_model,
-			title_generation_model_id
+			title_generation_model_id,
+			genui_enabled
 		FROM user_preferences
 		WHERE user_id = ?
 	`, userID).Scan(
@@ -35,10 +37,13 @@ func (service *ProviderService) GetPreferences(
 		&preferences.AutoGenerateTitle,
 		&preferences.UseSeparateTitleModel,
 		&titleGenerationModelID,
+		&genUIEnabled,
 	)
 	if err != nil {
 		return UserPreferences{}, fmt.Errorf("load user preferences: %w", err)
 	}
+	preferences.GenUIConfigured = genUIEnabled.Valid
+	preferences.GenUIEnabled = !genUIEnabled.Valid || genUIEnabled.Bool
 	preferences.DefaultModelID = nullStringValue(defaultModel)
 	preferences.TitleGenerationModelID = nullStringValue(titleGenerationModelID)
 	if service.system == nil {
@@ -94,6 +99,7 @@ func (service *ProviderService) UpdatePreferences(
 			auto_generate_title = ?,
 			use_separate_title_model = ?,
 			title_generation_model_id = ?,
+			genui_enabled = CASE WHEN ? AND genui_enabled IS NOT NULL THEN genui_enabled ELSE COALESCE(?, genui_enabled) END,
 			updated_at = ?
 		WHERE user_id = ?
 	`,
@@ -102,12 +108,14 @@ func (service *ProviderService) UpdatePreferences(
 		boolAsInt(preferences.AutoGenerateTitle),
 		boolAsInt(preferences.UseSeparateTitleModel),
 		nullableString(preferences.TitleGenerationModelID),
+		input.GenUIOnlyIfUnset,
+		input.GenUIEnabled,
 		now,
 		userID,
 	); err != nil {
 		return UserPreferences{}, fmt.Errorf("update user preferences: %w", err)
 	}
-	return preferences, nil
+	return service.GetPreferences(ctx, userID)
 }
 
 func (service *ProviderService) ensureUserPreferences(ctx context.Context, userID string) error {

@@ -35,6 +35,8 @@ type ModelCapabilities struct {
 }
 
 type UserPreferences struct {
+	GenUIEnabled           bool   `json:"genuiEnabled"`
+	GenUIConfigured        bool   `json:"genuiConfigured"`
 	UseSystemProviders     bool   `json:"useSystemProviders"`
 	DefaultModelID         string `json:"defaultModelId,omitempty"`
 	AutoGenerateTitle      bool   `json:"autoGenerateTitle"`
@@ -90,11 +92,13 @@ type UpdateProviderInput struct {
 }
 
 type UpdateUserPreferencesInput struct {
+	GenUIEnabled           *bool   `json:"genuiEnabled"`
 	UseSystemProviders     *bool   `json:"useSystemProviders"`
 	DefaultModelID         *string `json:"defaultModelId"`
 	AutoGenerateTitle      *bool   `json:"autoGenerateTitle"`
 	UseSeparateTitleModel  *bool   `json:"useSeparateTitleModel"`
 	TitleGenerationModelID *string `json:"titleGenerationModelId"`
+	GenUIOnlyIfUnset       bool    `json:"genuiOnlyIfUnset"`
 }
 
 type UpdateModelMetadataInput struct {

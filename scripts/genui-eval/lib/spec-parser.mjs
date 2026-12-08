@@ -322,65 +322,132 @@ export function checkPatchSafety(patch) {
   return { safe: true, reason: null }
 }
 
-/** readStatePointer: JSON Pointer read used by repeat sizing. */
-function readStatePointer(state, pointer) {
-  if (typeof pointer !== 'string') return undefined
-  return getByPath(state, pointer)
+function joinPointer(base, child) {
+  return `${base === '/' ? '' : base}/${child.startsWith('/') ? child.slice(1) : child}`
 }
 
-function repeatFactor(element, state) {
-  const statePath =
-    element && element.repeat ? element.repeat.statePath : undefined
-  if (typeof statePath !== 'string') return 1
-  const value = readStatePointer(state, statePath)
-  if (!Array.isArray(value)) return 1
-  return Math.max(1, Math.min(value.length, LIMITS.maxRepeatItems))
-}
-
-/**
- * measureSpecGraph: depth, expanded-node estimate, cycles and runaway growth,
- * exactly as the client measures them before refusing a block.
- */
+/** Measure the same conservative render work as the browser validator. */
 export function measureGraph(spec) {
-  const elements =
-    spec && spec.elements && typeof spec.elements === 'object'
-      ? spec.elements
-      : {}
+  const elements = spec?.elements ?? {}
   const graph = {
     depth: 0,
     expanded: 0,
     cyclic: false,
     runaway: false,
     droppedAtDepth: false,
+    invalid: false,
   }
-  const path = []
-  function walk(key, depth, multiplier) {
-    if (graph.cyclic || graph.runaway) return
-    if (path.includes(key)) {
-      graph.cyclic = true
+  const path = new Set()
+
+  function charge() {
+    if (++graph.expanded > LIMITS.maxExpandedNodes) graph.runaway = true
+    return !graph.runaway
+  }
+
+  function visitChildren(children, depth, base) {
+    if (children === undefined) return
+    if (!Array.isArray(children)) {
+      graph.invalid = true
       return
     }
-    const element = elements[key]
-    if (!element || typeof element !== 'object') return
+    for (const child of children) {
+      if (typeof child !== 'string') {
+        graph.invalid = true
+        return
+      }
+      visit(child, depth, base)
+      if (
+        graph.runaway ||
+        graph.cyclic ||
+        graph.invalid ||
+        graph.droppedAtDepth
+      )
+        return
+    }
+  }
+
+  function visit(key, depth, base) {
+    if (!charge()) return
     graph.depth = Math.max(graph.depth, depth)
     if (depth > LIMITS.maxSpecDepth) {
       graph.droppedAtDepth = true
       return
     }
-    const scale = multiplier * repeatFactor(element, spec.state)
-    graph.expanded += scale
-    if (graph.expanded > LIMITS.maxExpandedNodes) {
-      graph.runaway = true
+    if (path.has(key)) {
+      graph.cyclic = true
       return
     }
-    path.push(key)
-    const children = Array.isArray(element.children) ? element.children : []
-    for (const child of children) {
-      if (typeof child === 'string') walk(child, depth + 1, scale)
+    if (!hasOwn(elements, key)) return
+    const element = elements[key]
+    if (!element || typeof element !== 'object') {
+      graph.invalid = true
+      return
     }
-    path.pop()
+    path.add(key)
+    if (element.repeat) {
+      const source = element.repeat.statePath
+      if (
+        typeof source !== 'string' &&
+        (!source || typeof source.$item !== 'string')
+      ) {
+        graph.invalid = true
+        return
+      }
+      const pointer =
+        typeof source === 'string'
+          ? source
+          : base === undefined
+            ? undefined
+            : ['', '/'].includes(source.$item)
+              ? base
+              : joinPointer(base, source.$item)
+      const items =
+        pointer === undefined ? undefined : getByPath(spec.state, pointer)
+      if (items != null && !Array.isArray(items)) {
+        graph.invalid = true
+        return
+      }
+      if (items && pointer !== undefined) {
+        if (items.length > LIMITS.maxRepeatItems) {
+          graph.runaway = true
+          return
+        }
+        for (let index = 0; index < items.length; index += 1) {
+          if (!charge()) return
+          visitChildren(
+            element.children,
+            depth + 1,
+            joinPointer(pointer, String(index)),
+          )
+          if (
+            graph.runaway ||
+            graph.cyclic ||
+            graph.invalid ||
+            graph.droppedAtDepth
+          )
+            return
+        }
+      }
+    } else {
+      visitChildren(element.children, depth + 1, base)
+    }
+    if (
+      !(graph.runaway || graph.cyclic || graph.invalid || graph.droppedAtDepth)
+    ) {
+      for (const children of Object.values(element.slots ?? {})) {
+        visitChildren(children, depth + 1, base)
+        if (
+          graph.runaway ||
+          graph.cyclic ||
+          graph.invalid ||
+          graph.droppedAtDepth
+        )
+          break
+      }
+    }
+    path.delete(key)
   }
-  if (typeof spec?.root === 'string' && spec.root) walk(spec.root, 1, 1)
+  if (typeof spec?.root === 'string' && spec.root) visit(spec.root, 1)
   return graph
 }
 
@@ -529,10 +596,15 @@ export function parseAnswer(text) {
         reason: 'cyclic_children',
         detail: 'a child references one of its own ancestors',
       }
+    } else if (graph.invalid) {
+      block.overflow = {
+        reason: 'invalid_tree',
+        detail: 'a child list or repeat source is not renderable',
+      }
     } else if (graph.runaway) {
       block.overflow = {
         reason: 'expanded_budget',
-        detail: `expanded tree exceeds ${LIMITS.maxExpandedNodes} nodes`,
+        detail: `render work exceeds ${LIMITS.maxExpandedNodes} nodes or ${LIMITS.maxRepeatItems} items per repeat`,
       }
     } else if (graph.depth > LIMITS.maxSpecDepth) {
       block.overflow = {
@@ -579,7 +651,7 @@ export function parseAnswer(text) {
     const line = lines[index]
     const lineNumber = index + 1
     const trimmed = line.trim()
-    if (!state.inFence && trimmed.startsWith('```spec')) {
+    if (!state.inFence && trimmed === '```spec') {
       openBlock(lineNumber)
       continue
     }
@@ -700,7 +772,7 @@ export function analyseBlock(block) {
 
   const emptyRepeatSources = []
   for (const statePath of new Set(treeUsage.repeatStatePaths)) {
-    const value = readStatePointer(spec.state ?? {}, statePath)
+    const value = getByPath(spec.state ?? {}, statePath)
     if (Array.isArray(value) && value.length === 0)
       emptyRepeatSources.push(statePath)
     else if (value === undefined)

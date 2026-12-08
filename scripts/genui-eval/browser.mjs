@@ -1,0 +1,489 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import process from 'node:process'
+import { createServer } from 'vite'
+import {
+  EVAL_DIR,
+  FIXTURES_DIR,
+  listFilesRecursive,
+  parseCliArgs,
+  readJsonFile,
+} from './lib/common.mjs'
+import {
+  afterText,
+  beforeText,
+  interactivePrefix,
+  streamedState,
+} from './browser/smoke.mjs'
+
+const require = createRequire(import.meta.url)
+const { flags, positional } = parseCliArgs(process.argv.slice(2))
+const output = path.resolve(
+  String(flags.out ?? 'scripts/genui-eval/results/browser'),
+)
+const profiles = [
+  { name: 'desktop', viewport: { width: 1280, height: 900 } },
+  {
+    name: 'mobile',
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  },
+]
+
+function providerChunks(candidate) {
+  if (!Array.isArray(candidate.deltaTimeline)) return []
+  let previous = 0
+  let previousMs = 0
+  const chunks = []
+  for (const [end, at] of candidate.deltaTimeline) {
+    if (
+      !Number.isSafeInteger(end) ||
+      end <= previous ||
+      end > candidate.text.length ||
+      !Number.isFinite(at) ||
+      at < previousMs
+    )
+      return []
+    chunks.push({ text: candidate.text.slice(previous, end), at })
+    previous = end
+    previousMs = at
+  }
+  return previous === candidate.text.length ? chunks : []
+}
+
+function split(text, profile) {
+  const characters = Array.from(text)
+  if (profile === 'char') return characters
+  if (profile === 'one') return [text]
+  let offset = 0
+  let seed = 0x51ed270b
+  const chunks = []
+  while (offset < characters.length) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    const size = (seed % 29) + 1
+    chunks.push(characters.slice(offset, offset + size).join(''))
+    offset += size
+  }
+  return chunks
+}
+
+async function browserModule() {
+  try {
+    return require(process.env.GENUI_PLAYWRIGHT_MODULE ?? 'playwright')
+  } catch {
+    throw new Error(
+      'Playwright is missing. Install playwright in this workspace or set GENUI_PLAYWRIGHT_MODULE to its installed module directory.',
+    )
+  }
+}
+
+async function recordings() {
+  const files = []
+  for (const directory of positional.length ? positional : [FIXTURES_DIR]) {
+    files.push(
+      ...(await listFilesRecursive(directory, function json(file) {
+        return file.endsWith('.json')
+      })),
+    )
+  }
+  const records = []
+  for (const file of files) {
+    const record = await readJsonFile(file)
+    if (record.id && !record.error && typeof record.text === 'string')
+      records.push(record)
+  }
+  return records
+}
+
+async function openPage(browser, url, profile) {
+  const { name: _name, ...options } = profile
+  const context = await browser.newContext(options)
+  // Evaluation never fetches model-provided remote resources.
+  await context.route('**/*', (route) =>
+    new URL(route.request().url()).origin === new URL(url).origin
+      ? route.continue()
+      : route.abort(),
+  )
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error' && process.env.GENUI_EVAL_DEBUG)
+      console.error(message.text())
+  })
+  await page.goto(url)
+  await page.waitForFunction(() => Boolean(window.genuiEval))
+  return { context, page, errors }
+}
+
+async function replay(page, chunks, finish = true, waitUntilMs) {
+  await page.evaluate(
+    async ({ chunks, finish, waitUntilMs }) => {
+      window.genuiEval.start()
+      const start = performance.now()
+      let previous = start
+      async function waitUntil(ms) {
+        const remaining = ms - (performance.now() - start)
+        if (remaining > 0)
+          await new Promise((resolve) => setTimeout(resolve, remaining))
+      }
+      for (const chunk of chunks) {
+        if (typeof chunk !== 'string') await waitUntil(chunk.at)
+        window.genuiEval.push(typeof chunk === 'string' ? chunk : chunk.text)
+        // Simulate streaming without hundreds of cross-process round trips.
+        if (performance.now() - previous > 6) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          previous = performance.now()
+        }
+      }
+      if (Number.isFinite(waitUntilMs)) await waitUntil(waitUntilMs)
+      if (finish) window.genuiEval.finish()
+    },
+    { chunks, finish, waitUntilMs },
+  )
+}
+
+async function snapshot(page) {
+  return page.evaluate(async () => {
+    await document.fonts.ready
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    )
+    const root = document.querySelector('#root')
+    const widgets = [...root.querySelectorAll('[data-genui-root]')]
+    const controls = [
+      ...root.querySelectorAll(
+        'input, select, textarea, [role="slider"], [role="switch"]',
+      ),
+    ]
+    const charts = [...root.querySelectorAll('.recharts-wrapper')].map(
+      (chart) => ({
+        axisLabels: [
+          ...chart.querySelectorAll('.recharts-cartesian-axis-tick-value'),
+        ].map((tick) => tick.textContent),
+        dataMarks: chart.querySelectorAll(
+          '.recharts-bar-rectangle path, .recharts-line-curve, .recharts-area-area, .recharts-pie-sector path',
+        ).length,
+      }),
+    )
+    return {
+      charts,
+      text: root.innerText.replace(/\s+/g, ' ').trim(),
+      widgetCount: widgets.length,
+      controls: controls.map((node) => [
+        node.getAttribute('aria-label'),
+        node.value ?? node.getAttribute('aria-valuenow'),
+      ]),
+      overflowPx: Math.max(
+        0,
+        document.documentElement.scrollWidth - innerWidth,
+      ),
+      stats: window.genuiEval.stats(),
+      pending: Boolean(
+        root.querySelector('[data-genui-root] > .animate-pulse'),
+      ),
+    }
+  })
+}
+
+async function namedSnapshot(page, path) {
+  await page.waitForFunction(
+    () => !document.querySelector('[data-genui-root] > .animate-pulse'),
+    undefined,
+    { timeout: 10_000 },
+  )
+  // Recharts animates via JavaScript, which screenshot({animations:'disabled'})
+  // does not finish. Observe first paint separately, then let charts settle for
+  // review artifacts rather than grading an intermediate animation frame.
+  if (await page.locator('.recharts-responsive-container').count()) {
+    await page.evaluate(
+      () => new Promise((resolve) => setTimeout(resolve, 1600)),
+    )
+  }
+  const report = await snapshot(page)
+  if (path)
+    await page.screenshot({ path, fullPage: true, animations: 'disabled' })
+  return report
+}
+
+async function smoke(browser, url, profile) {
+  const { context, page, errors } = await openPage(browser, url, profile)
+  try {
+    // Interrupt arbitrary character boundaries, including within both fences.
+    await replay(page, split(interactivePrefix, 'char'), false)
+    const principal = page.getByRole('slider', { name: 'Principal' })
+    const multiplier = page.getByRole('slider', { name: 'Multiplier' })
+    await principal.waitFor({ timeout: 10000 })
+    const metric = page
+      .getByText('Projected total', { exact: true })
+      .locator('..')
+    async function assertTotal(expected) {
+      await metric
+        .getByText(String(expected), { exact: true })
+        .waitFor({ timeout: 5000 })
+    }
+    await assertTotal(60)
+    await principal.press('ArrowRight')
+    await assertTotal(80)
+    await page.waitForFunction(
+      () => window.genuiEval.stats().firstVisibleMs !== null,
+    )
+    const footerPrefix = afterText.slice(0, 26)
+    await page.evaluate(
+      (chunks) => {
+        for (const chunk of chunks) window.genuiEval.push(chunk)
+      },
+      split(streamedState.split(afterText)[0] + footerPrefix, 'char'),
+    )
+    await page.waitForFunction(
+      (prefix) =>
+        document.querySelector('#root').innerText.includes(prefix.trimEnd()),
+      footerPrefix,
+      { timeout: 5_000 },
+    )
+    await assertTotal(120)
+    assert.equal(
+      await principal.inputValue(),
+      '40',
+      'stream must not overwrite the edited principal',
+    )
+    assert.equal(
+      await multiplier.inputValue(),
+      '3',
+      'untouched multiplier should accept server update',
+    )
+    await multiplier.press('ArrowRight')
+    await assertTotal(160)
+    await page.evaluate((rest) => {
+      window.genuiEval.push(rest)
+      window.genuiEval.finish()
+    }, afterText.slice(footerPrefix.length))
+    const screenshot = path.join(output, `smoke-${profile.name}.png`)
+    const result = await namedSnapshot(page, screenshot)
+    assert.ok(
+      result.text.includes(beforeText) && result.text.includes(afterText),
+    )
+    assert.ok(
+      result.stats.firstVisibleMs < result.stats.streamEndedMs,
+      'first rendered widget must precede EOS',
+    )
+    assert.equal(result.widgetCount, 1)
+    assert.equal(result.overflowPx, 0)
+    assert.deepEqual(errors, [])
+    return {
+      ...result,
+      verifiedTotals: [60, 80, 120, 160],
+      screenshot: path.basename(screenshot),
+    }
+  } catch (error) {
+    if (process.env.GENUI_EVAL_DEBUG)
+      console.error(await page.locator('#root').innerText(), errors)
+    throw error
+  } finally {
+    await context.close()
+  }
+}
+
+function fixtureNumericAudit(candidate, text) {
+  // These assertions know the fixture's expected content and labeling; arbitrary
+  // live answers need a prompt-specific oracle or human reviewer.
+  if (candidate.model !== 'fixture-v1') return null
+  if (candidate.id === 'calc-compound-interest') {
+    const expected = [10, 25].map((years) =>
+      Math.round(5000 * (1 + 0.07 / 12) ** (12 * years)),
+    )
+    const observedMetric = text.match(/Balance after term ([\d,]+)/)?.[1]
+    const observedRows =
+      text.match(/Year Balance 10 ([\d,]+) 25 ([\d,]+)/)?.slice(1) ?? []
+    const numeric = (value) =>
+      value ? Number(value.replaceAll(',', '')) : null
+    const observed = {
+      metric: numeric(observedMetric),
+      milestones: observedRows.map(numeric),
+    }
+    return {
+      expected,
+      observed,
+      pass:
+        observed.metric === expected[0] &&
+        expected.every((value, index) => observed.milestones[index] === value),
+    }
+  }
+  if (candidate.id === 'calc-tip-split') {
+    const expected = Number(((186 * 1.18) / 4).toFixed(2))
+    const raw = text.match(/Each pays ([\d.]+)/)?.[1]
+    const observed = raw ? Number(raw) : null
+    return { expected, observed, pass: observed === expected }
+  }
+  return null
+}
+
+async function assessRecording(browser, url, profile, candidate, blindId) {
+  const available = [
+    { kind: 'random', chunks: split(candidate.text, 'random') },
+    { kind: 'one', chunks: split(candidate.text, 'one') },
+  ]
+  const recorded = flags['recorded-timing'] ? providerChunks(candidate) : []
+  if (recorded.length) available.push({ kind: 'recorded', chunks: recorded })
+  const results = {}
+  for (const replayPlan of available) {
+    const { context, page, errors } = await openPage(browser, url, profile)
+    try {
+      await replay(
+        page,
+        replayPlan.chunks,
+        true,
+        replayPlan.kind === 'recorded' ? candidate.latencyMs?.total : undefined,
+      )
+      const image = `${blindId}-${profile.name}.png`
+      const result = await namedSnapshot(
+        page,
+        replayPlan.kind === 'random'
+          ? path.join(output, 'blind', image)
+          : undefined,
+      )
+      results[replayPlan.kind] = {
+        ...result,
+        errors,
+        ...(replayPlan.kind === 'random' ? { screenshot: image } : {}),
+      }
+    } finally {
+      await context.close()
+    }
+  }
+  const { text, widgetCount, controls, charts } = results.random
+  const comparisonFields = { text, widgetCount, controls, charts }
+  const differences = Object.entries(comparisonFields).flatMap(
+    function compare([field, streamed]) {
+      const oneShot = results.one[field]
+      return JSON.stringify(streamed) === JSON.stringify(oneShot)
+        ? []
+        : [{ field, streamed, oneShot }]
+    },
+  )
+  return {
+    ...results.random,
+    sameAsOneShot: differences.length === 0,
+    ...(differences.length ? { differences } : {}),
+    fixtureNumericAudit: fixtureNumericAudit(candidate, text),
+    fixtureChartAudit:
+      candidate.model === 'fixture-v1' &&
+      candidate.id === 'dash-support-tickets'
+        ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].every((day) =>
+            charts.some(
+              (chart) =>
+                chart.axisLabels.includes(day) && chart.dataMarks === 5,
+            ),
+          )
+        : null,
+    recordedPace: results.recorded
+      ? { ...results.recorded.stats, errors: results.recorded.errors }
+      : null,
+  }
+}
+
+async function main() {
+  if (flags.help) {
+    console.log(
+      'Usage: node scripts/genui-eval/browser.mjs [recording-directory ...] [--out directory] [--smoke-only] [--recorded-timing]',
+    )
+    return
+  }
+  const { chromium } = await browserModule()
+  await mkdir(path.join(output, 'blind'), { recursive: true })
+  const cases = flags['smoke-only'] ? [] : await recordings()
+  const server = await createServer({
+    configFile: path.join(EVAL_DIR, 'browser', 'vite.config.mjs'),
+    server: { host: '127.0.0.1', port: 47391, strictPort: false },
+  })
+  let browser
+  try {
+    await server.listen()
+    const url = new URL(
+      '/scripts/genui-eval/browser/',
+      server.resolvedUrls.local[0],
+    ).href
+    browser = await chromium.launch({
+      executablePath: process.env.GENUI_CHROMIUM_PATH || undefined,
+      headless: true,
+    })
+    const smokeResults = {}
+    for (const profile of profiles)
+      smokeResults[profile.name] = await smoke(browser, url, profile)
+    const randomized = cases
+      .map((candidate) => ({ id: randomUUID().slice(0, 12), candidate }))
+      .sort((a, b) => a.id.localeCompare(b.id))
+    const manifest = []
+    const key = {}
+    const results = []
+    for (const { id, candidate } of randomized) {
+      const report = { id, promptId: candidate.id, viewports: {} }
+      for (const profile of profiles)
+        report.viewports[profile.name] = await assessRecording(
+          browser,
+          url,
+          profile,
+          candidate,
+          id,
+        )
+      results.push(report)
+      manifest.push({
+        id,
+        prompt: candidate.prompt,
+        screenshots: profiles.map(
+          (profile) => report.viewports[profile.name].screenshot,
+        ),
+      })
+      key[id] = {
+        promptId: candidate.id,
+        model: candidate.serverModel ?? candidate.model ?? null,
+        promptRevision: candidate.systemPromptSha256 ?? null,
+      }
+    }
+    await writeFile(
+      path.join(output, 'blind', 'manifest.json'),
+      JSON.stringify(manifest, null, 2) + '\n',
+    )
+    await writeFile(
+      path.join(output, 'blind-key.json'),
+      JSON.stringify(key, null, 2) + '\n',
+    )
+    await writeFile(
+      path.join(output, 'browser-report.json'),
+      JSON.stringify(
+        {
+          timing: 'Local render replay, not provider end-to-end latency',
+          browser: browser.version(),
+          smoke: smokeResults,
+          recordings: results,
+        },
+        null,
+        2,
+      ) + '\n',
+    )
+    const mismatches = results.filter((caseResult) =>
+      Object.values(caseResult.viewports).some(
+        (result) =>
+          !result.sameAsOneShot ||
+          result.errors.length ||
+          result.fixtureChartAudit === false,
+      ),
+    )
+    console.log(
+      `Chromium: interaction, arithmetic, pre-EOS paint, state preservation and viewport checks passed on ${profiles.length} viewports; ${results.length} recordings replayed; ${mismatches.length} boundary or browser errors. Artifacts: ${output}`,
+    )
+    if (mismatches.length) process.exitCode = 1
+  } finally {
+    await browser?.close()
+    await server.close()
+  }
+}
+
+main().catch(function onError(error) {
+  console.error(error)
+  process.exitCode = 1
+})

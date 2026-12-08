@@ -100,6 +100,7 @@ func NewApp(config Config) (*App, error) {
 	runtime := NewAgentRuntime(db, conversations, providers, webTools)
 	runtime.mcp = mcp
 	runtime.SetGenUIEnabled(config.GenUIEnabled)
+	runtime.genUIPromptMode = config.GenUIPromptMode
 
 	app := &App{
 		mcp:           mcp,

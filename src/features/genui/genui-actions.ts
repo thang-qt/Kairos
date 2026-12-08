@@ -21,6 +21,8 @@ export const useGenUIActionBridge = create<GenUIActionBridge>((set) => ({
 type GenUIStore = {
   /** Whether the server has generative UI enabled (from /api/app/capabilities). */
   enabled: boolean
+  userEnabled: boolean | undefined
+  setUserEnabled: (enabled: boolean | undefined) => void
   setEnabled: (enabled: boolean) => void
 }
 
@@ -29,6 +31,8 @@ export const useGenUIStore = create<GenUIStore>((set) => ({
   // fences, so splitting is a no-op. The web app syncs the real flag from the
   // capabilities endpoint; the transcript shell has no query client.
   enabled: true,
+  userEnabled: undefined,
+  setUserEnabled: (userEnabled) => set({ userEnabled }),
   setEnabled: (enabled) => set({ enabled }),
 }))
 

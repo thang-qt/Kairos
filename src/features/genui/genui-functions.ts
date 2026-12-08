@@ -2,7 +2,7 @@ import type { ComputedFunction } from '@json-render/core'
 import {
   tryEvaluateExpression,
   type ExpressionValue,
-} from './genui-expressions'
+} from './genui-expressions.ts'
 
 /**
  * Allowlisted `$computed` functions available to generated specs.

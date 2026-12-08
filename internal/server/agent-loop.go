@@ -38,7 +38,7 @@ func (service *AgentRuntime) executeGeneration(
 	}
 
 	resolutionStarted := time.Now()
-	provider, model, _, err := service.providers.ResolveGenerationTarget(
+	provider, model, preferences, err := service.providers.ResolveGenerationTarget(
 		ctx,
 		input.UserID,
 		normalizeModel(input.Request.Model),
@@ -68,8 +68,16 @@ func (service *AgentRuntime) executeGeneration(
 		input.Request.ClientTime,
 		input.Request.ClientTimeZone,
 	)
-	if service.genUI {
-		effectiveSystemPrompt = appendGenUIPrompt(effectiveSystemPrompt)
+	genUIEnabled := service.genUI && preferences.GenUIEnabled
+	skillsEnabled := false
+	if genUIEnabled {
+		if service.genUIPromptMode == genUIPromptSkills {
+			effectiveSystemPrompt, skillsEnabled = appendGenUISkillsPrompt(effectiveSystemPrompt)
+		} else {
+			effectiveSystemPrompt = appendGenUIPrompt(effectiveSystemPrompt)
+		}
+	} else {
+		effectiveSystemPrompt += "\n\nInteractive responses are disabled. Answer in prose or ordinary Markdown. Do not emit spec fences or GenUI patches, even if earlier messages used them."
 	}
 	resolvedHistory, err := service.conversations.assets.resolveHistory(ctx, input.UserID, input.History)
 	if err != nil {
@@ -102,6 +110,11 @@ func (service *AgentRuntime) executeGeneration(
 
 	if registry, ok := toolRuntime.(interface{ Definitions() []ProviderTool }); ok {
 		tools = append(tools, registry.Definitions()...)
+	}
+	if skillsEnabled {
+		runtime := newSkillRuntime(toolRuntime, genUISkills)
+		tools = append(tools, runtime.definition())
+		toolRuntime = runtime
 	}
 
 	toolCallLimit := defaultMaxToolCalls
@@ -183,7 +196,7 @@ func (service *AgentRuntime) executeGeneration(
 				if checkpoint, ok := sink.(interface{ CheckpointDue() bool }); ok && !checkpoint.CheckpointDue() {
 					return nil
 				}
-				content := buildAssistantContent(textBuffer.thinking.String(), textBuffer.text.String(), accumulatedToolCalls, textBuffer.snapshotSegments()...)
+				content := buildGenUIAwareContent(genUIEnabled, false, textBuffer.thinking.String(), textBuffer.text.String(), accumulatedToolCalls, textBuffer.snapshotSegments()...)
 				if len(content) == 0 {
 					return nil
 				}
@@ -198,7 +211,7 @@ func (service *AgentRuntime) executeGeneration(
 			},
 		)
 		if generationErr != nil {
-			message := buildAssistantMessageWithLineage(assistantMessageID, displayModel, assistantTimestamp, buildAssistantContent(textBuffer.thinking.String(), textBuffer.text.String(), accumulatedToolCalls, textBuffer.snapshotSegments()...), input.RunID, roundIndex)
+			message := buildAssistantMessageWithLineage(assistantMessageID, displayModel, assistantTimestamp, buildGenUIAwareContent(genUIEnabled, true, textBuffer.thinking.String(), textBuffer.text.String(), accumulatedToolCalls, textBuffer.snapshotSegments()...), input.RunID, roundIndex)
 			message["details"] = buildGenerationDetails(result)
 			if flush, ok := sink.(interface{ FlushDelta(map[string]any) error }); ok {
 				if err := flush.FlushDelta(message); err != nil {
@@ -225,7 +238,9 @@ func (service *AgentRuntime) executeGeneration(
 			assistantMessageID,
 			displayModel,
 			assistantTimestamp,
-			buildAssistantContent(
+			buildGenUIAwareContent(
+				genUIEnabled,
+				true,
 				accumulatedThinking,
 				result.OutputText,
 				accumulatedToolCalls,
@@ -304,7 +319,7 @@ func (service *AgentRuntime) executeGeneration(
 				buildToolResultMessageWithLineage(
 					newID(),
 					call,
-					toolResult,
+					skillHistoryResult(call, toolResult),
 					toolErr,
 					nextMessageTimestamp(),
 					maxInt64(1, time.Since(startedAt).Milliseconds()),

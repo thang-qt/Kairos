@@ -82,23 +82,24 @@ type executionControl struct {
 }
 
 type AgentRuntime struct {
-	mcp           *MCPService
-	shutdownOnce  sync.Once
-	workerOnce    sync.Once
-	workerCancel  context.CancelFunc
-	workerContext context.Context
-	workerWG      sync.WaitGroup
-	wake          chan struct{}
-	db            *sql.DB
-	conversations *ConversationService
-	providers     *ProviderService
-	webSettings   *WebToolSettingsService
-	toolRuntime   func(ctx context.Context, userID string, input SubmitTurnInput) (toolExecutor, error)
-	dispatchMu    sync.Mutex
-	afterClaim    func(executionRecord)
-	runMu         sync.Mutex
-	runControls   map[string]executionControl
-	genUI         bool
+	mcp             *MCPService
+	shutdownOnce    sync.Once
+	workerOnce      sync.Once
+	workerCancel    context.CancelFunc
+	workerContext   context.Context
+	workerWG        sync.WaitGroup
+	wake            chan struct{}
+	db              *sql.DB
+	conversations   *ConversationService
+	providers       *ProviderService
+	webSettings     *WebToolSettingsService
+	toolRuntime     func(ctx context.Context, userID string, input SubmitTurnInput) (toolExecutor, error)
+	dispatchMu      sync.Mutex
+	afterClaim      func(executionRecord)
+	runMu           sync.Mutex
+	runControls     map[string]executionControl
+	genUI           bool
+	genUIPromptMode string
 }
 
 func NewAgentRuntime(
