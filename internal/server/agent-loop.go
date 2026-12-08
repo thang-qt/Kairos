@@ -101,6 +101,12 @@ func (service *AgentRuntime) executeGeneration(
 		tools = append(tools, registry.Definitions()...)
 	}
 
+	if service.chatSkills {
+		runtime := newSkillRuntime(toolRuntime, chatSkills)
+		tools = append(tools, runtime.definition())
+		toolRuntime = runtime
+	}
+
 	toolCallLimit := defaultMaxToolCalls
 	if len(tools) > 0 && service.webSettings != nil {
 		toolCallLimit, err = service.webSettings.ResolveToolCallLimit(
@@ -301,7 +307,7 @@ func (service *AgentRuntime) executeGeneration(
 				buildToolResultMessageWithLineage(
 					newID(),
 					call,
-					toolResult,
+					skillHistoryResult(call, toolResult),
 					toolErr,
 					nextMessageTimestamp(),
 					maxInt64(1, time.Since(startedAt).Milliseconds()),
