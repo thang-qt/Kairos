@@ -52,6 +52,7 @@ type Config struct {
 	SystemProviderStaticModels    []string
 	ProviderEncryptionSecretKey   string
 	MaxToolCalls                  int
+	ChatSkillsEnabled             bool
 }
 
 func LoadConfig() (Config, error) {
@@ -105,6 +106,7 @@ func LoadConfig() (Config, error) {
 		SystemProviderStaticModels:    splitCSVEnv("SYSTEM_PROVIDER_1_MODELS"),
 		ProviderEncryptionSecretKey:   strings.TrimSpace(os.Getenv("PROVIDER_SECRET_KEY")),
 		MaxToolCalls:                  maxToolCalls,
+		ChatSkillsEnabled:             getEnvBool("CHAT_SKILLS_ENABLED", false),
 	}
 
 	if config.CookieName == "" {

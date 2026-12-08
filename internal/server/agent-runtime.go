@@ -93,6 +93,7 @@ type AgentRuntime struct {
 	conversations *ConversationService
 	providers     *ProviderService
 	webSettings   *WebToolSettingsService
+	chatSkills    []builtinSkill
 	toolRuntime   func(ctx context.Context, userID string, input SubmitTurnInput) (toolExecutor, error)
 	dispatchMu    sync.Mutex
 	afterClaim    func(executionRecord)
