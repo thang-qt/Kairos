@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -23,12 +22,9 @@ type builtinSkill struct {
 // IDs and model-visible descriptions are owned by the application. Never
 // interpret model input as a filename, URL, or command.
 //
-//go:embed skills/technical-comparison.md
-var technicalComparisonSkill string
-
-var chatSkills = []builtinSkill{
-	{"technical-comparison", "Compare technical options with material tradeoffs when the user needs a decision.", technicalComparisonSkill},
-}
+// No guides ship in the loader-only build. Register trusted embedded guides
+// here when a feature needs an application-owned catalog.
+var builtinChatSkills []builtinSkill
 
 type skillRuntime struct {
 	fallback toolExecutor

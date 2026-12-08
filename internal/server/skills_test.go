@@ -8,6 +8,12 @@ import (
 	"testing"
 )
 
+const testSkillBody = "# Fixture guide\n\nUse the supplied inputs."
+
+var testSkills = []builtinSkill{
+	{"fixture-guide", "Exercise the on-demand loader.", testSkillBody},
+}
+
 type skillFallback struct{}
 
 func (skillFallback) Execute(_ context.Context, call ProviderToolCall) (WebToolResult, error) {
@@ -16,32 +22,32 @@ func (skillFallback) Execute(_ context.Context, call ProviderToolCall) (WebToolR
 
 func TestBuiltInSkillLoader(t *testing.T) {
 	ctx := context.Background()
-	runtime := newSkillRuntime(skillFallback{}, chatSkills)
+	runtime := newSkillRuntime(skillFallback{}, testSkills)
 	definition := runtime.definition()
 	properties := definition.Parameters.(map[string]any)["properties"].(map[string]any)
 	ids := properties["id"].(map[string]any)["enum"].([]string)
-	if len(ids) != len(chatSkills) || !definition.Strict {
+	if len(ids) != len(testSkills) || !definition.Strict {
 		t.Fatalf("loader tool has an invalid schema: %#v", definition)
 	}
 	for _, raw := range []string{
-		`{"id":"../../etc/passwd"}`, `{"id":"https://example.com/"}`, `{"id":"technical-comparison","path":"x"}`,
-		`{"id":null}`, `{"id":"technical-comparison"} trailing`, `{}`, `[]`, strings.Repeat(" ", 257) + `{}`,
+		`{"id":"../../etc/passwd"}`, `{"id":"https://example.com/"}`, `{"id":"fixture-guide","path":"x"}`,
+		`{"id":null}`, `{"id":"fixture-guide"} trailing`, `{}`, `[]`, strings.Repeat(" ", 257) + `{}`,
 	} {
 		if _, err := runtime.Execute(ctx, ProviderToolCall{Name: loadSkillToolName, ArgsJSON: raw}); err == nil {
 			t.Errorf("accepted %q", raw)
 		}
 	}
-	valid := ProviderToolCall{Name: loadSkillToolName, ArgsJSON: `{"id":"technical-comparison"}`, Args: map[string]any{"ignored": "parsed anew from raw JSON"}}
+	valid := ProviderToolCall{Name: loadSkillToolName, ArgsJSON: `{"id":"fixture-guide"}`, Args: map[string]any{"ignored": "parsed anew from raw JSON"}}
 	loaded, err := runtime.Execute(ctx, valid)
-	if err != nil || loaded.Content != strings.TrimSpace(technicalComparisonSkill) {
+	if err != nil || loaded.Content != strings.TrimSpace(testSkillBody) {
 		t.Fatalf("load failed: %v", err)
 	}
 	recalled, err := runtime.Execute(ctx, valid)
-	if err != nil || strings.Contains(recalled.Content, "# Technical comparison") {
+	if err != nil || strings.Contains(recalled.Content, "# Fixture guide") {
 		t.Fatalf("repeated loads should not return the guide: %v", err)
 	}
 	history := skillHistoryResult(valid, loaded)
-	if strings.Contains(history.Content, "# Technical comparison") || !strings.Contains(history.Content, "technical-comparison") {
+	if strings.Contains(history.Content, "# Fixture guide") || !strings.Contains(history.Content, "fixture-guide") {
 		t.Fatalf("bad persisted skill result: %s", history.Content)
 	}
 	other := ProviderToolCall{Name: "some_other_tool"}
@@ -72,7 +78,7 @@ func (driver *skillsTestDriver) GenerateChatStream(ctx context.Context, provider
 	}
 	for _, tool := range req.Tools {
 		if tool.Name == loadSkillToolName {
-			call := ProviderToolCall{ID: "test-skill", Name: loadSkillToolName, ArgsJSON: `{"id":"technical-comparison"}`}
+			call := ProviderToolCall{ID: "test-skill", Name: loadSkillToolName, ArgsJSON: `{"id":"fixture-guide"}`}
 			if err := onDelta(ChatGenerationDelta{ToolCalls: []ProviderToolCall{call}}); err != nil {
 				return ChatGenerationResult{}, err
 			}
@@ -97,17 +103,22 @@ func TestChatSkillsConfig(t *testing.T) {
 func TestChatSkillsProviderRound(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
+		enabled   bool
 		wantSkill bool
 	}{
-		{"enabled", true},
-		{"disabled", false},
+		{"enabled with a registered fixture", true, true},
+		{"enabled with empty production catalog", true, false},
+		{"disabled", false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := newTestApp(t, func(config *Config) {
 				config.SystemProviderEnabled = true
 				config.SystemProviderStaticModels = []string{"test-model"}
-				config.ChatSkillsEnabled = tt.wantSkill
+				config.ChatSkillsEnabled = tt.enabled
 			})
+			if tt.wantSkill {
+				server.app.runtime.chatSkills = testSkills
+			}
 			driver := &skillsTestDriver{
 				fakeProviderDriver: fakeProviderDriver{
 					models: []ProviderModel{{ID: "test-model", ProviderRef: "system:system-default"}},
@@ -121,7 +132,7 @@ func TestChatSkillsProviderRound(t *testing.T) {
 			assertStatusCode(t, create, http.StatusCreated)
 			var session sessionMutationResponse
 			decodeResponseJSON(t, create, &session)
-			send := performJSONRequest(t, server.handler, http.MethodPost, "/api/sessions/"+session.FriendlyID+"/messages", sendMessageRequest{Message: "Compare two database options for this project", Model: "test-model"}, []*http.Cookie{cookie})
+			send := performJSONRequest(t, server.handler, http.MethodPost, "/api/sessions/"+session.FriendlyID+"/messages", sendMessageRequest{Message: "Try the fixture guide.", Model: "test-model"}, []*http.Cookie{cookie})
 			assertStatusCode(t, send, http.StatusOK)
 			waitForAssistantMessage(t, server, cookie, session.FriendlyID)
 
@@ -142,7 +153,7 @@ func TestChatSkillsProviderRound(t *testing.T) {
 					advertised = true
 				}
 			}
-			if advertised != tt.wantSkill || strings.Contains(requests[0].SystemPrompt, "# Technical comparison") {
+			if advertised != tt.wantSkill || strings.Contains(requests[0].SystemPrompt, "# Fixture guide") {
 				t.Fatal("skill should only be advertised when enabled, without its guide")
 			}
 			if !tt.wantSkill {
@@ -151,7 +162,7 @@ func TestChatSkillsProviderRound(t *testing.T) {
 			var found bool
 			for _, message := range requests[1].Messages {
 				if message.Role == "tool" && message.ToolCallID == "test-skill" && len(message.Parts) == 1 &&
-					message.Parts[0].Text == strings.TrimSpace(technicalComparisonSkill) {
+					message.Parts[0].Text == strings.TrimSpace(testSkillBody) {
 					found = true
 					break
 				}
@@ -161,8 +172,8 @@ func TestChatSkillsProviderRound(t *testing.T) {
 			}
 			history := performJSONRequest(t, server.handler, http.MethodGet, "/api/sessions/"+session.FriendlyID+"/history", nil, []*http.Cookie{cookie})
 			assertStatusCode(t, history, http.StatusOK)
-			if body := history.Body.String(); strings.Contains(body, "# Technical comparison") ||
-				!strings.Contains(body, "Loaded built-in skill technical-comparison") {
+			if body := history.Body.String(); strings.Contains(body, "# Fixture guide") ||
+				!strings.Contains(body, "Loaded built-in skill fixture-guide") {
 				t.Fatalf("history did not keep only the skill receipt: %s", body)
 			}
 		})

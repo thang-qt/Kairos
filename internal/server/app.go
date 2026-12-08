@@ -99,7 +99,9 @@ func NewApp(config Config) (*App, error) {
 	mcp.conversations = conversations
 	runtime := NewAgentRuntime(db, conversations, providers, webTools)
 	runtime.mcp = mcp
-	runtime.chatSkills = config.ChatSkillsEnabled
+	if config.ChatSkillsEnabled {
+		runtime.chatSkills = builtinChatSkills
+	}
 
 	app := &App{
 		mcp:           mcp,

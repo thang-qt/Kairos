@@ -10,8 +10,9 @@ provider round. That round counts toward the existing per-run tool-call limit.
 Each guide is disclosed once per run and stored in chat history as a short receipt
 rather than the full instruction text.
 
-The initial guide helps compare technical alternatives. To add a guide, embed a
-Markdown file from `internal/server/skills/`, register a fixed ID and description
-in `internal/server/skills.go`, and rebuild. Guides are capped at 8 KiB and
+No generic guides are bundled. Enabling the flag with an empty registry does
+not advertise a tool. To add a guide, embed a Markdown file from
+`internal/server/skills/`, register a fixed ID and description in
+`internal/server/skills.go`, and rebuild. Guides are capped at 8 KiB and
 should not contain secrets. The tool cannot read arbitrary files, fetch URLs,
 run commands, or grant capabilities to other tools.

@@ -101,8 +101,8 @@ func (service *AgentRuntime) executeGeneration(
 		tools = append(tools, registry.Definitions()...)
 	}
 
-	if service.chatSkills {
-		runtime := newSkillRuntime(toolRuntime, chatSkills)
+	if len(service.chatSkills) > 0 {
+		runtime := newSkillRuntime(toolRuntime, service.chatSkills)
 		tools = append(tools, runtime.definition())
 		toolRuntime = runtime
 	}
