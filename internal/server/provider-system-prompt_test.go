@@ -19,7 +19,7 @@ func TestSystemPromptReachesBothProviderProtocols(t *testing.T) {
 				if custom != "" {
 					want += custom + "\n\n"
 				}
-				want += "Runtime context:\n- Current time: 2026-07-13 14:32:05 UTC (server fallback).\n- Current model: Test Model."
+				want += "Runtime context:\n- Current time: 2026-07-13 14:32:05 UTC (server fallback).\n- Kairos renders completed Markdown code fences labeled `mermaid` as static diagrams. When a diagram helps, use a standalone ```mermaid code fence (for example, a flowchart or sequence diagram). Keep diagrams compact, omit links and external images, and put explanations outside the fence.\n- Current model: Test Model."
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					var body struct {
 						Instructions string `json:"instructions"`

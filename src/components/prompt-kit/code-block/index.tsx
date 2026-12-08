@@ -17,6 +17,7 @@ type CodeBlockProps = {
   language?: string
   className?: string
   streaming?: boolean
+  hideHeader?: boolean
 }
 
 type HighlightedCode = {
@@ -207,6 +208,7 @@ export function CodeBlock({
   language = 'text',
   className,
   streaming = false,
+  hideHeader = false,
 }: CodeBlockProps) {
   const resolvedTheme = useResolvedTheme()
   const [copied, setCopied] = useState(false)
@@ -284,29 +286,31 @@ export function CodeBlock({
         className,
       )}
     >
-      <div
-        className={cn('flex items-center justify-between px-3 py-1')}
-        style={{ backgroundColor: matchingHighlight?.headerBg }}
-      >
-        <span className="text-xs leading-none font-medium text-primary-500">
-          {displayLanguage}
-        </span>
-        <Button
-          variant="ghost"
-          aria-label={ariaLabel ?? 'Copy code'}
-          className="h-auto gap-1 px-0 py-0 text-xs leading-none font-medium text-primary-500 hover:bg-transparent hover:text-primary-800"
-          onClick={() => {
-            handleCopy().catch(() => {})
-          }}
+      {!hideHeader && (
+        <div
+          className={cn('flex items-center justify-between px-3 py-1')}
+          style={{ backgroundColor: matchingHighlight?.headerBg }}
         >
-          <HugeiconsIcon
-            icon={copied ? Tick02Icon : Copy01Icon}
-            size={20}
-            strokeWidth={1.5}
-          />
-          {copied ? 'Copied' : 'Copy'}
-        </Button>
-      </div>
+          <span className="text-xs leading-none font-medium text-primary-500">
+            {displayLanguage}
+          </span>
+          <Button
+            variant="ghost"
+            aria-label={ariaLabel ?? 'Copy code'}
+            className="h-auto gap-1 px-0 py-0 text-xs leading-none font-medium text-primary-500 hover:bg-transparent hover:text-primary-800"
+            onClick={() => {
+              handleCopy().catch(() => {})
+            }}
+          >
+            <HugeiconsIcon
+              icon={copied ? Tick02Icon : Copy01Icon}
+              size={20}
+              strokeWidth={1.5}
+            />
+            {copied ? 'Copied' : 'Copy'}
+          </Button>
+        </div>
+      )}
       {matchingHighlight ? (
         <div
           className={cn(

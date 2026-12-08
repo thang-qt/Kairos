@@ -1,4 +1,13 @@
-import { Children, isValidElement, memo, useMemo } from 'react'
+import {
+  Children,
+  Suspense,
+  createContext,
+  isValidElement,
+  lazy,
+  memo,
+  useContext,
+  useMemo,
+} from 'react'
 import { createMathPlugin } from '@streamdown/math'
 import 'katex/dist/katex.min.css'
 import { Streamdown } from 'streamdown'
@@ -7,6 +16,14 @@ import { CodeBlock } from './code-block'
 import { remarkMathWithBoundaries } from './remark-math-with-boundaries'
 import type { ComponentProps, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+
+const MermaidBlock = lazy(async function loadMermaidBlock() {
+  const module = await import('./mermaid-block')
+  return { default: module.MermaidBlock }
+})
+
+const MarkdownStreamingContext = createContext(false)
+const READY_MERMAID_LANGUAGE = 'kairosmermaidready'
 
 export type MarkdownProps = {
   children: string
@@ -130,6 +147,7 @@ function normalizeLatexMathDelimiters(markdown: string): string {
 
 type MarkdownNode = {
   type: string
+  lang?: string | null
   position?: {
     start: { offset?: number }
     end: { offset?: number }
@@ -137,29 +155,68 @@ type MarkdownNode = {
   children?: Array<MarkdownNode>
 }
 
-function prepareMarkdown(markdown: string): string {
-  const codeRanges: Array<{ start: number; end: number }> = []
+function prepareMarkdown(markdown: string, streaming: boolean): string {
+  const codeRanges: Array<{ start: number; end: number; lang?: string }> = []
+  const closingFences = new WeakMap<object, number>()
+
+  // Read real fence tokens before Streamdown's incomplete Markdown repair.
+  // At a closing marker, mdast's code node is one above its buffered fragment.
+  const parsed = fromMarkdown(markdown, {
+    mdastExtensions: [
+      {
+        enter: {
+          codeFencedFence(token) {
+            const fragment = this.stack.at(-1)
+            const code = this.stack.at(-2)
+            const end = token.end.offset
+            if (
+              fragment?.type === 'fragment' &&
+              code?.type === 'code' &&
+              end !== undefined
+            ) {
+              closingFences.set(code, end)
+            }
+          },
+        },
+      },
+    ],
+  })
 
   function collectCodeRanges(node: MarkdownNode): void {
     if (node.type === 'code' || node.type === 'inlineCode') {
       const start = node.position?.start.offset
       const end = node.position?.end.offset
       if (start !== undefined && end !== undefined) {
-        codeRanges.push({ start, end })
+        const fenceEnd = closingFences.get(node)
+        // A marker at the end of the last streamed line could still acquire
+        // trailing non-whitespace. Wait for its newline or for the stream to end.
+        const closed =
+          fenceEnd !== undefined &&
+          (!streaming ||
+            markdown[fenceEnd] === '\n' ||
+            markdown[fenceEnd] === '\r')
+        const label = node.lang?.toLowerCase()
+        let lang: string | undefined
+        if (label === 'mermaid' && closed) lang = READY_MERMAID_LANGUAGE
+        // Only the parser, not Markdown input, can set the ready marker.
+        if (label === READY_MERMAID_LANGUAGE) lang = 'text'
+        codeRanges.push({ start, end, lang })
       }
       return
     }
     node.children?.forEach(collectCodeRanges)
   }
 
-  // Use Markdown's parser so nested, indented, and either fence style all
-  // preserve the original source, including the content copied from snippets.
-  collectCodeRanges(fromMarkdown(markdown))
+  collectCodeRanges(parsed)
   let result = ''
   let cursor = 0
   for (const range of codeRanges) {
     result += normalizeLatexMathDelimiters(markdown.slice(cursor, range.start))
-    result += markdown.slice(range.start, range.end)
+    const code = markdown.slice(range.start, range.end)
+    // Change the Markdown language label only; do not touch copyable source.
+    result += range.lang
+      ? code.replace(/^([`~]{3,}[ \t]*)[^ \t\r\n]+/, '$1' + range.lang)
+      : code
     cursor = range.end
   }
   return result + normalizeLatexMathDelimiters(markdown.slice(cursor))
@@ -293,6 +350,33 @@ function ImportedImage({ alt }: { alt?: string }) {
 
 const SAFE_COMPONENTS = { ...INITIAL_COMPONENTS, img: ImportedImage }
 
+function MarkdownPre({ children }: { children?: ReactNode }) {
+  const streaming = useContext(MarkdownStreamingContext)
+  const codeProps = codePropsFromPreChildren(children)
+  if (!codeProps) return <pre>{children}</pre>
+
+  const content = textFromNode(codeProps.children)
+  const language = extractLanguage(codeProps.className)
+  const renderMermaid =
+    codeProps.className
+      ?.split(/\s+/)
+      .includes('language-' + READY_MERMAID_LANGUAGE) === true
+  const code = (
+    <CodeBlock
+      content={content}
+      language={renderMermaid ? 'mermaid' : language}
+      className="w-full"
+      streaming={streaming && !renderMermaid}
+    />
+  )
+  if (!renderMermaid) return code
+  return (
+    <Suspense fallback={code}>
+      <MermaidBlock source={content} />
+    </Suspense>
+  )
+}
+
 function MarkdownComponent({
   children,
   className,
@@ -301,39 +385,27 @@ function MarkdownComponent({
   streaming = false,
 }: MarkdownProps) {
   const markdownComponents = useMemo(() => {
-    const defaultPre: React.ComponentType<any> = function PreComponent({
-      children,
-    }) {
-      const codeProps = codePropsFromPreChildren(children)
-      if (!codeProps) return <pre>{children}</pre>
-
-      return (
-        <CodeBlock
-          content={textFromNode(codeProps.children)}
-          language={extractLanguage(codeProps.className)}
-          className="w-full"
-          streaming={streaming}
-        />
-      )
-    }
     return {
       // Markdown can contain generated or imported URLs. Keep images on the
       // dedicated attachment path so rendering text never starts a request.
       ...(blockRemoteImages
         ? SAFE_COMPONENTS
         : { ...components, img: ImportedImage }),
-      pre: components.pre ?? defaultPre,
+      pre: components.pre ?? MarkdownPre,
     }
-  }, [blockRemoteImages, components, streaming])
+  }, [blockRemoteImages, components])
 
   return (
-    <Streamdown
-      className={cn('flex flex-col gap-2', className)}
-      components={markdownComponents}
-      plugins={STREAMDOWN_PLUGINS}
-    >
-      {prepareMarkdown(children)}
-    </Streamdown>
+    <MarkdownStreamingContext.Provider value={streaming}>
+      <Streamdown
+        className={cn('flex flex-col gap-2', className)}
+        components={markdownComponents}
+        isAnimating={streaming}
+        plugins={STREAMDOWN_PLUGINS}
+      >
+        {prepareMarkdown(children, streaming)}
+      </Streamdown>
+    </MarkdownStreamingContext.Provider>
   )
 }
 
