@@ -1,0 +1,1 @@
+Updates the Android app to version 0.3.0. Updated Kairos servers improve streaming of Mistral reasoning.
