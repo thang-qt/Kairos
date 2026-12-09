@@ -293,6 +293,36 @@ describe('AssistantAnswer', function () {
     view.unmount()
   }, 30000)
 
+  it('drops invalid compact interactivity on completion and preserves surrounding prose', async function () {
+    const partial =
+      'Intro.\n\n```genui\n<Interface><Text content="Read-only context"/><Metric label="Committed metric" value={7}/>'
+    const final =
+      partial +
+      '<Metric label="Broken metric" value="@missing"/></Interface>\n```\n\nOutro.'
+    const indexes = new Set([0])
+    const view = render(
+      <AssistantAnswer
+        parts={[textPart(partial)]}
+        answerIndexes={indexes}
+        streaming
+      />,
+    )
+    await screen.findByText('Committed metric', {}, { timeout: 10000 })
+    view.rerender(
+      <AssistantAnswer
+        parts={[textPart(final)]}
+        answerIndexes={indexes}
+        streaming={false}
+      />,
+    )
+    expect(screen.queryByText('Committed metric')).toBeNull()
+    expect(screen.queryByText('Broken metric')).toBeNull()
+    expect(screen.getByText('Read-only context')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('read-only')
+    expect(view.container.textContent).toContain('Intro.')
+    expect(view.container.textContent).toContain('Outro.')
+  }, 30000)
+
   it('renders multiple answer parts in order', function () {
     const parts = [textPart('First'), textPart('Second')]
     const view = render(

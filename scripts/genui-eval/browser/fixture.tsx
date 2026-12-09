@@ -14,6 +14,27 @@ let text = ''
 let startedAt = 0
 let endedAt: number | null = null
 let paintedFrame = 0
+const BLOCK_SELECTOR = '[data-genui-root]'
+const FALLBACK_SELECTOR = '[data-genui-fallback]'
+
+export function blockOutcomes(root: ParentNode = container) {
+  return Array.from(
+    root.querySelectorAll(BLOCK_SELECTOR),
+    function describe(block) {
+      const status = block.getAttribute('data-genui-block-status') ?? 'legacy'
+      const fallback = block.querySelector(FALLBACK_SELECTOR)
+      return {
+        status,
+        interactive: status !== 'fallback' && hasEnabledControl(block),
+        recoveredTable: !!fallback?.querySelector('tbody tr'),
+        recoveredText: Array.from(
+          fallback?.querySelectorAll('p:not([role="status"])') ?? [],
+        ).some((element) => !!element.textContent?.trim()),
+      }
+    },
+  )
+}
+
 const timing = {
   firstRenderedComponentMs: null as number | null,
   firstMeaningfulVisualizationMs: null as number | null,
@@ -123,7 +144,12 @@ function hasEnabledControl(block: Element): boolean {
 
 function measurePaint() {
   const now = performance.now() - startedAt
-  for (const block of container.querySelectorAll('[data-genui-root]')) {
+  for (const block of container.querySelectorAll(BLOCK_SELECTOR)) {
+    if (
+      block.getAttribute('data-genui-block-status') === 'fallback' ||
+      block.querySelector(FALLBACK_SELECTOR)
+    )
+      continue
     if (timing.firstRenderedComponentMs === null && hasRenderedComponent(block))
       timing.firstRenderedComponentMs = now
     if (!hasMeaningfulVisualization(block)) continue
@@ -160,6 +186,7 @@ observer.observe(container, {
     'disabled',
     'aria-disabled',
     'aria-valuenow',
+    'data-genui-block-status',
   ],
 })
 
@@ -207,6 +234,7 @@ Object.assign(window, {
       // whitespace fallback. Do not await this before the stream starts.
       await import('@/components/prompt-kit/markdown')
     },
+    blockOutcomes,
     stats() {
       return {
         ...timing,

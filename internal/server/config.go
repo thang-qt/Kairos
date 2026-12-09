@@ -54,6 +54,7 @@ type Config struct {
 	MaxToolCalls                  int
 	GenUIEnabled                  bool
 	GenUIPromptMode               string
+	GenUIRepairValidator          string
 	ChatSkillsEnabled             bool
 }
 
@@ -110,6 +111,7 @@ func LoadConfig() (Config, error) {
 		MaxToolCalls:                  maxToolCalls,
 		GenUIEnabled:                  getEnvBool("GENUI_ENABLED", true),
 		GenUIPromptMode:               getEnv("GENUI_PROMPT_MODE", genUIPromptCompact),
+		GenUIRepairValidator:          strings.TrimSpace(os.Getenv("GENUI_REPAIR_VALIDATOR")),
 		ChatSkillsEnabled:             getEnvBool("CHAT_SKILLS_ENABLED", false),
 	}
 

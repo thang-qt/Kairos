@@ -159,3 +159,28 @@ export const oracleRegressionCases = [
     expectedFailures: ['switching the unit updates GB'],
   },
 ]
+
+// The first invalid fence contains independently recoverable literal material.
+export const fallbackStages = {
+  failed: [
+    '```genui',
+    '<Interface><Stack>',
+    '<Text content="Recorded revenue"/>',
+    '<Metric label="Rejected" value={notDeclared}/>',
+    '</Stack></Interface>',
+    '```',
+    '```genui',
+    '<Interface><Metric label="Rejected" value={notDeclared}/></Interface>',
+    '```',
+    '',
+  ].join('\n'),
+  committed: [
+    '```genui',
+    '<Interface><State name="amount" initial={2}/><Stack>',
+    '<Slider label="Amount" bind="amount" min={1} max={5}/>',
+    '<Metric label="Observed amount" value={amount}/>',
+    '</Stack></Interface>',
+    '```',
+    '',
+  ].join('\n'),
+}

@@ -34,6 +34,8 @@ export type AssistantSegment =
  * own position in the message.
  */
 export type SpecBlock = {
+  /** UTF-16 body offsets of a complete compact fence; delimiters excluded. */
+  sourceRange: { start: number; end: number } | null
   /** Stable for the life of the fence, so React state survives streaming. */
   id: string
   revision: number
@@ -43,6 +45,10 @@ export type SpecBlock = {
   streaming: boolean
   /** The fence was refused (hostile, malformed or over budget) and is hidden. */
   overflow: boolean
+  /** Compact output is committed only after final validation. */
+  status: 'streaming' | 'committed' | 'fallback'
+  /** Non-executable candidate used solely for bounded literal recovery. */
+  fallbackSpec: Spec | null
   /** Protocol and semantic issues confirmed only after this block closes. */
   diagnostics: ReadonlyArray<GenUIDiagnostic>
 }
@@ -264,6 +270,8 @@ type CompactCompiler = ReturnType<typeof createCompactGenUICompiler>
 type BlockState = {
   compact: CompactCompiler | null
   id: string
+  sourceStart: number | null
+  sourceRange: SpecBlock['sourceRange']
   spec: Spec
   patchCount: number
   revision: number
@@ -274,6 +282,10 @@ type BlockState = {
   protocolDiagnostics: Array<GenUIDiagnostic>
   /** Raw fence body, kept so unusable fences can fall back to prose. */
   raw: string
+  /** Last validated streaming preview, never persisted as a final answer. */
+  preview: { spec: Spec; revision: number } | null
+  previewChecks: number
+  checkedRevision: number
   /** Published snapshot, rebuilt only when the block actually changed. */
   published: SpecBlock | null
 }
@@ -318,6 +330,8 @@ type SplitterState = {
   textCount: number
   textBytes: number
   textOverflow: boolean
+  offset: number
+  lineStart: number
 }
 
 function isEmptySpec(spec: Spec): boolean {
@@ -367,42 +381,83 @@ function finishBlock(
   block.published = null
 }
 
+function snapshotSpec(spec: Spec): Spec {
+  // The patch applier and compiler mutate their working trees; never hand
+  // them to React. Derived graph metadata is immutable, and shared as-is.
+  const graph = compactDerivedGraph(spec)
+  if (!graph) return sanitizeGenUIWatchers(structuredClone(spec))
+  const snapshot = { ...spec } as CompactSpec
+  delete snapshot.compactDerived
+  const published = sanitizeGenUIWatchers(
+    structuredClone(snapshot),
+  ) as CompactSpec
+  published.compactDerived = graph
+  return published
+}
+
+const MAX_PREVIEW_CHECKS = 24
+const EAGER_PREVIEW_CHECKS = 8
+const PREVIEW_REVISION_STEP = 16
+
 function publishBlock(block: BlockState): SpecBlock {
   if (block.published) return block.published
   let spec: Spec | null = null
-  if (!block.overflow) {
-    if (!isEmptySpec(block.spec)) {
-      // The library's patch applier mutates nested objects. Never expose its
-      // working tree to a mounted renderer or to state reconciliation.
-      // Graph metadata is frozen by the compact compiler; retain it across
-      // progressive snapshots without recloning the definitions as tags arrive.
-      const graph = compactDerivedGraph(block.spec)
-      if (graph) {
-        const snapshot = { ...block.spec } as CompactSpec
-        delete snapshot.compactDerived
-        const published = sanitizeGenUIWatchers(
-          structuredClone(snapshot),
-        ) as CompactSpec
-        published.compactDerived = graph
-        spec = published
-      } else {
-        spec = sanitizeGenUIWatchers(structuredClone(block.spec))
+  let fallbackSpec: Spec | null = null
+  let revision = block.revision
+  let diagnostics = NO_DIAGNOSTICS
+  let status: SpecBlock['status'] = block.closed ? 'committed' : 'streaming'
+  if (block.overflow) {
+    status = 'fallback'
+  } else if (block.closed && block.attemptedSpec) {
+    const candidate = snapshotSpec(block.spec)
+    diagnostics = [
+      ...block.protocolDiagnostics,
+      ...validateCompletedGenUISpec(candidate),
+    ]
+    if (block.compact && diagnostics.length > 0) {
+      // Never replay a stream-dependent preview as a completed answer. A
+      // failed block has the same fallback after reload or composite chunks.
+      status = 'fallback'
+      fallbackSpec = isEmptySpec(candidate) ? null : candidate
+    } else if (!isEmptySpec(candidate)) {
+      // The legacy JSON Patch evaluation baseline deliberately stays intact.
+      spec = candidate
+    }
+  } else if (block.compact) {
+    const canCheck =
+      block.previewChecks < MAX_PREVIEW_CHECKS &&
+      block.revision !== block.checkedRevision &&
+      (block.previewChecks < EAGER_PREVIEW_CHECKS ||
+        block.revision - block.checkedRevision >= PREVIEW_REVISION_STEP)
+    if (
+      canCheck &&
+      block.compact.diagnostics.length === 0 &&
+      !isEmptySpec(block.spec)
+    ) {
+      block.previewChecks += 1
+      block.checkedRevision = block.revision
+      const candidate = snapshotSpec(block.spec)
+      if (validateCompletedGenUISpec(candidate).length === 0) {
+        block.preview = { spec: candidate, revision: block.revision }
       }
     }
+    if (block.preview) {
+      spec = block.preview.spec
+      revision = block.preview.revision
+    }
+  } else if (!isEmptySpec(block.spec)) {
+    spec = snapshotSpec(block.spec)
   }
   block.published = {
     id: block.id,
-    revision: block.revision,
+    sourceRange: block.sourceRange,
+    revision,
     spec,
+    status,
+    fallbackSpec,
     streaming: !block.closed,
     overflow: block.overflow,
-    diagnostics:
-      block.closed && !block.overflow && block.attemptedSpec
-        ? [
-            ...block.protocolDiagnostics,
-            ...validateCompletedGenUISpec(spec ?? block.spec),
-          ]
-        : NO_DIAGNOSTICS,
+    diagnostics,
   }
   return block.published
 }
@@ -415,6 +470,8 @@ function createBlock(
   return {
     compact,
     id,
+    sourceStart: null,
+    sourceRange: null,
     spec: { root: '', elements: {} },
     patchCount: 0,
     revision: 0,
@@ -424,6 +481,9 @@ function createBlock(
     bodyLine: 0,
     protocolDiagnostics: [],
     raw: '',
+    preview: null,
+    previewChecks: 0,
+    checkedRevision: -1,
     published: null,
   }
 }
@@ -573,6 +633,7 @@ function openBlock(
     return
   }
   const block = createBlock(`block-${state.blockCount}`, format)
+  if (format === 'genui') block.sourceStart = state.offset
   state.current = block
   state.pieces.push({ kind: 'spec', block, part })
 }
@@ -645,7 +706,15 @@ function processCompact(
     const stillPossible = scanCompactMarker(marker, delta)
     if (stillPossible && !terminator) return
     if (stillPossible && marker.backticks === 3) {
-      if (state.current) finishBlock(state, state.current)
+      if (state.current) {
+        if (state.current.sourceStart !== null) {
+          state.current.sourceRange = {
+            start: state.current.sourceStart,
+            end: state.lineStart,
+          }
+        }
+        finishBlock(state, state.current)
+      }
       state.current = null
       state.fence = null
       state.compactMarker = null
@@ -808,8 +877,10 @@ function appendFragment(
   fragment: string,
   terminator: '' | '\n' | 'eof',
 ): void {
+  state.offset += fragment.length + (terminator === '\n' ? 1 : 0)
   if (state.fence === 'genui') {
     processCompact(state, fragment, terminator)
+    if (terminator) state.lineStart = state.offset
     return
   }
   if (fragment.length > 0) {
@@ -835,6 +906,7 @@ function appendFragment(
     state.lineOverflow = false
     if (!lineOverflow && (line || terminator === '\n'))
       processLine(state, linePart, line)
+    state.lineStart = state.offset
   }
 }
 
@@ -876,6 +948,8 @@ function createState(
     textCount: 0,
     textBytes: 0,
     textOverflow: false,
+    offset: 0,
+    lineStart: 0,
   }
 }
 

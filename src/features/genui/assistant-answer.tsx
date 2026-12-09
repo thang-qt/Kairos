@@ -3,6 +3,7 @@ import { Message, MessageContent } from '@/components/prompt-kit/message'
 import { useChatSettingsStore } from '@/app/preferences/app-preferences'
 import { createSpecSplitter, type SpecBlock } from './split-spec-text'
 import { useGenUIStore } from './genui-actions'
+import { GenUIFallback } from './genui-fallback'
 import type { MessageContent as MessageContentPart } from '../chat/types'
 
 // The renderer (recharts, json-render) is only needed when a message actually
@@ -26,9 +27,14 @@ const GenUIBlock = memo(function GenUIBlock({
 }) {
   const spec = block.overflow ? null : block.spec
   const diagnostics = block.diagnostics
-  if (!spec && !block.overflow && diagnostics.length === 0) return null
+  if (!spec && block.status !== 'fallback' && diagnostics.length === 0)
+    return null
   return (
-    <div data-genui-root className="w-full max-w-[1200px]">
+    <div
+      data-genui-root
+      data-genui-block-status={block.status}
+      className="w-full max-w-[1200px]"
+    >
       {spec && (
         <Suspense
           fallback={
@@ -42,20 +48,30 @@ const GenUIBlock = memo(function GenUIBlock({
           />
         </Suspense>
       )}
-      {(block.overflow || diagnostics.length > 0) && (
+      {block.status === 'fallback' ? (
         <div
-          role="status"
           data-genui-block-diagnostic={
             block.overflow
               ? 'budget_exceeded'
               : diagnostics.map((issue) => issue.code).join(',')
           }
-          className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600"
         >
-          {spec
-            ? 'Some parts of this interface could not be displayed.'
-            : 'This generated interface could not be displayed.'}
+          <GenUIFallback spec={block.fallbackSpec} />
         </div>
+      ) : (
+        diagnostics.length > 0 && (
+          <div
+            role="status"
+            data-genui-block-diagnostic={diagnostics
+              .map((issue) => issue.code)
+              .join(',')}
+            className="rounded-lg border border-dashed border-primary-300 px-3 py-2 text-xs text-primary-600"
+          >
+            {spec
+              ? 'Some parts of this interface could not be displayed.'
+              : 'This generated interface could not be displayed.'}
+          </div>
+        )
       )}
     </div>
   )
@@ -79,7 +95,7 @@ export type AssistantAnswerProps = {
  * Without GenUI the logical answer is ordinary Markdown. When a spec is
  * present, prose and the generated UI are interleaved
  * in document order. Each block keeps its own state as patches stream in.
- * Completed blocks can show a diagnostic without hiding their valid content.
+ * Completed compact blocks either commit validated content or show a read-only fallback.
  */
 export function AssistantAnswer({
   parts,

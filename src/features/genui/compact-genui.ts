@@ -620,6 +620,18 @@ export function createCompactGenUICompiler(): CompactGenUICompiler {
           note('unknown_property', `${name} does not define ${prop}.`)
           continue
         }
+        // A numeric literal is an unambiguous spelling of the heading enum.
+        // Do not coerce dynamic values, arbitrary enums, or out-of-range levels.
+        if (
+          name === 'Heading' &&
+          prop === 'level' &&
+          raw.kind === 'expression' &&
+          /^[1-4]$/.test(raw.text.trim()) &&
+          shape[prop]!.safeParse(raw.text.trim()).success
+        ) {
+          props[prop] = raw.text.trim()
+          continue
+        }
         props[prop] = property(raw, parent.repeat, shape[prop]!)
       }
       if (attrs.has('bind')) {

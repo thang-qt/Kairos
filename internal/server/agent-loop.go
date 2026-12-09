@@ -234,6 +234,12 @@ func (service *AgentRuntime) executeGeneration(
 		}
 
 		deriveResultPhases(&result)
+		if genUIEnabled && len(accumulatedToolCalls) == 0 && len(result.ToolCalls) == 0 {
+			service.genUIRepair.attempt(ctx, driver, provider, model.ID, input.Request.Message, &result)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
 		displayModel = displayModel.withProviderResult(result)
 		accumulatedThinking := firstNonEmpty(result.ThinkingText, textBuffer.thinking.String())
 		accumulatedToolCalls = mergeProviderToolCalls(

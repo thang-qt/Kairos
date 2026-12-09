@@ -72,6 +72,20 @@ describe('compact GenUI compiler', () => {
     })
   })
 
+  it('normalizes only literal heading levels that match the catalog', function () {
+    const compiled = compile(
+      '<Interface><Heading id="level" level={2} content="Valid"/><Heading id="range" level={5} content="Invalid range"/><Heading id="dynamic" level={1 + 1} content="Dynamic"/></Interface>',
+    )
+    expect(compiled.spec.elements['id-level']?.props.level).toBe('2')
+    const diagnostics = validateCompletedGenUISpec(compiled.spec)
+    expect(
+      diagnostics.map(({ elementKey, prop }) => [elementKey, prop]),
+    ).toEqual([
+      ['id-range', 'level'],
+      ['id-dynamic', 'level'],
+    ])
+  })
+
   it('shares a diamond-shaped dependency graph across props per snapshot', () => {
     const widgets = Array.from(
       { length: 70 },

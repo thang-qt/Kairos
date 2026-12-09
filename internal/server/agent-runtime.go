@@ -100,6 +100,7 @@ type AgentRuntime struct {
 	runControls     map[string]executionControl
 	genUI           bool
 	genUIPromptMode string
+	genUIRepair     *genUIRepairer
 	chatSkills      []builtinSkill
 }
 

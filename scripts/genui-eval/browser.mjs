@@ -16,6 +16,7 @@ import {
 import {
   afterText,
   beforeText,
+  fallbackStages,
   interactivePrefix,
   oracleRegressionCases,
   streamedState,
@@ -217,6 +218,7 @@ async function snapshot(page) {
     )
     return {
       charts,
+      blockOutcomes: window.genuiEval.blockOutcomes(),
       text: root.innerText.replace(/\s+/g, ' ').trim(),
       widgetCount: widgets.length,
       controls: controls.map((node) => [
@@ -388,6 +390,64 @@ async function timingSmoke(browser, url, profile) {
   }
 }
 
+async function fallbackSmoke(browser, url, profile) {
+  const liveUrl = new URL(url)
+  liveUrl.searchParams.set('live', '')
+  const { context, page, errors } = await openPage(
+    browser,
+    liveUrl.href,
+    profile,
+  )
+  try {
+    await replay(page, split(fallbackStages.failed, 'one'), false)
+    const fallback = await namedSnapshot(page)
+    assert.deepEqual(fallback.blockOutcomes, [
+      {
+        status: 'fallback',
+        interactive: false,
+        recoveredTable: false,
+        recoveredText: true,
+      },
+      {
+        status: 'fallback',
+        interactive: false,
+        recoveredTable: false,
+        recoveredText: false,
+      },
+    ])
+    assert.equal(fallback.stats.firstRenderedComponentMs, null)
+    assert.equal(fallback.stats.firstMeaningfulVisualizationMs, null)
+    assert.equal(fallback.stats.firstUsableInteractionMs, null)
+
+    await page.evaluate(async (delta) => {
+      window.genuiEval.push(delta)
+      window.genuiEval.finish()
+    }, fallbackStages.committed)
+    await page.waitForFunction(
+      () => window.genuiEval.stats().firstUsableInteractionMs !== null,
+      undefined,
+      { timeout: 5000 },
+    )
+    const committed = await namedSnapshot(page)
+    assert.deepEqual(
+      committed.blockOutcomes.slice(0, 2),
+      fallback.blockOutcomes,
+    )
+    assert.deepEqual(committed.blockOutcomes[2], {
+      status: 'committed',
+      interactive: true,
+      recoveredTable: false,
+      recoveredText: false,
+    })
+    assert.notEqual(committed.stats.firstMeaningfulVisualizationMs, null)
+    assert.notEqual(committed.stats.firstUsableInteractionMs, null)
+    assert.deepEqual(errors, [])
+    return committed.blockOutcomes
+  } finally {
+    await context.close()
+  }
+}
+
 function fixtureNumericAudit(candidate, text) {
   // These assertions know the fixture's expected content and labeling; arbitrary
   // live answers need a prompt-specific oracle or human reviewer.
@@ -462,7 +522,13 @@ async function assessRecording(browser, url, profile, candidate, blindId) {
     }
   }
   const { text, widgetCount, controls, charts } = results.random
-  const comparisonFields = { text, widgetCount, controls, charts }
+  const comparisonFields = {
+    text,
+    widgetCount,
+    controls,
+    charts,
+    blockOutcomes: results.random.blockOutcomes,
+  }
   const differences = Object.entries(comparisonFields).flatMap(
     function compare([field, streamed]) {
       const oneShot = results.one[field]
@@ -550,6 +616,7 @@ async function main() {
       smokeResults[profile.name] = {
         ...(await smoke(browser, url, profile)),
         milestoneTransitions: await timingSmoke(browser, url, profile),
+        fallbackTransitions: await fallbackSmoke(browser, url, profile),
         ...(flags['oracle-regressions']
           ? {
               oracleRegressions: await oracleRegressionSmoke(

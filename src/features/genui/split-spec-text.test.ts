@@ -626,6 +626,39 @@ describe('compact GenUI fences', function () {
     expect(Object.values(before?.spec?.elements ?? {})).toEqual(earlyElements)
   })
 
+  it('holds the last validated preview and never commits an invalid final candidate', function () {
+    const start = `Before\n${opener}\n${first}`
+    const broken = `${start}<Metric label="Invalid" value="@missing"/>`
+    const completed = `${broken}</Interface>\n${closer}\nAfter`
+    const splitter = createSpecSplitter()
+    const [initial] = blocks(splitter.split([start]))
+    const [during] = blocks(splitter.split([broken]))
+    const streamed = splitter.split([completed], true)
+    const [final] = blocks(streamed)
+    expect(initial?.status).toBe('streaming')
+    expect(during?.spec).toBe(initial?.spec)
+    expect(during?.revision).toBe(initial?.revision)
+    expect(during?.diagnostics).toEqual([])
+    expect(final?.id).toBe(initial?.id)
+    expect(final?.status).toBe('fallback')
+    expect(final?.spec).toBeNull()
+    expect(final?.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'missing_state' }),
+    )
+    expect(streamed).toEqual(splitAssistantText([completed]))
+    expect(proseOf(streamed)).toContain('After')
+  })
+
+  it('never commits an interrupted compact fence even if its current tree validates', function () {
+    const text = `${opener}\n${second}`
+    const [final] = blocks(createSpecSplitter().split([text], true))
+    expect(final?.status).toBe('fallback')
+    expect(final?.spec).toBeNull()
+    expect(final?.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'unclosed_fence' }),
+    )
+  })
+
   it('matches one-shot compilation at every character boundary across mixed prose and both formats', function () {
     const text = `Before\n${opener}\n${first}</Interface>\n${closer}\nMiddle\n${fence([rootPatch, cardPatch])}\nMore\n${opener}\n${second}\n${closer}\nAfter`
     const stream = createSpecSplitter()
