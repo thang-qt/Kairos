@@ -17,6 +17,7 @@ func buildEffectiveSystemPrompt(
 	runtimeLines := []string{
 		"Runtime context:",
 		fmt.Sprintf("- Current time: %s.", currentTime),
+		"- Kairos renders completed Markdown code fences labeled `mermaid` as static diagrams. When a diagram helps, use a standalone ```mermaid code fence (for example, a flowchart or sequence diagram). Keep diagrams compact, omit links and external images, and put explanations outside the fence.",
 	}
 	runtimeLines = append(runtimeLines, fmt.Sprintf("- Current model: %s.", strings.TrimSpace(modelName)))
 
