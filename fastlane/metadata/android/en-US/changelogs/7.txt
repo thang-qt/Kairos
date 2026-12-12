@@ -1,0 +1,1 @@
+Mermaid diagrams in the WebView transcript can be expanded and zoomed. Updated Kairos servers support sorting search results and use a 128K context window estimate when model metadata is missing.
