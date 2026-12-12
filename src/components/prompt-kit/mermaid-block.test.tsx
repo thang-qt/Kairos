@@ -55,12 +55,10 @@ describe('Mermaid toolbar', function () {
     })
     const inlineImage =
       within(inlineViewport).getByRole<HTMLImageElement>('img')
-    const originalWidth = inlineImage.style.width
     fireEvent.wheel(inlineViewport, { deltaY: -120 })
-    expect(inlineImage.style.width).toBe(originalWidth)
+    expect(inlineImage.style.getPropertyValue('--diagram-scale')).toBe('1')
     fireEvent.wheel(inlineViewport, { deltaY: -120, ctrlKey: true })
-    const zoomedWidth = inlineImage.style.width
-    expect(zoomedWidth).not.toBe(originalWidth)
+    expect(inlineImage.style.getPropertyValue('--diagram-scale')).toBe('1.25')
 
     fireEvent.click(expand)
     const viewer = within(
@@ -91,7 +89,7 @@ describe('Mermaid toolbar', function () {
     await waitFor(function checkClosed() {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
-    expect(inlineImage.style.width).toBe(zoomedWidth)
+    expect(inlineImage.style.getPropertyValue('--diagram-scale')).toBe('1.25')
     fireEvent.click(expand)
     expect(
       within(await screen.findByRole('dialog')).getByRole('button', {

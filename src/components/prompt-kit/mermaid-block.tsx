@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { PointerEvent } from 'react'
+import type { CSSProperties, PointerEvent } from 'react'
 import { cn } from '@/lib/utils'
 import {
   Add01Icon,
@@ -228,7 +228,7 @@ function MermaidViewport({
   const scale = zoom / FIT_ZOOM
   const aspectRatio = image.width / image.height
 
-  useEffect(
+  useLayoutEffect(
     function enableWheelZoom() {
       const viewport = viewportRef.current
       if (!viewport) return
@@ -351,11 +351,14 @@ function MermaidViewport({
           height={image.height}
           src={image.url}
           width={image.width}
-          style={{
-            width: expanded
-              ? `calc(min(100cqw - 2rem, (100cqh - 2rem) * ${aspectRatio}) * ${scale})`
-              : `calc(min(${image.width}px, 100cqw) * ${scale})`,
-          }}
+          style={
+            {
+              '--diagram-scale': scale,
+              width: expanded
+                ? `calc(min(100cqw - 2rem, (100cqh - 2rem) * ${aspectRatio}) * var(--diagram-scale))`
+                : `calc(min(${image.width}px, 100cqw) * var(--diagram-scale))`,
+            } as CSSProperties
+          }
         />
       </div>
     </div>
