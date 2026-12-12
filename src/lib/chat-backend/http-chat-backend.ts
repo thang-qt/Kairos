@@ -12,6 +12,7 @@ import type {
   HistoryResponse,
   SessionMeta,
   SessionSearchResult,
+  SessionSearchSort,
 } from './contracts'
 import { parseJSON } from '@/lib/api-client'
 
@@ -394,8 +395,13 @@ export function createHTTPChatBackend(): ChatBackend {
       )
       return parseJSON<SessionMeta>(response)
     },
-    async searchConversations(query: string, signal?: AbortSignal) {
+    async searchConversations(
+      query: string,
+      signal?: AbortSignal,
+      sort?: SessionSearchSort,
+    ) {
       const parameters = new URLSearchParams({ q: query })
+      if (sort) parameters.set('sort', sort)
       const response = await fetch(
         `/api/sessions/search?${parameters.toString()}`,
         {

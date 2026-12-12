@@ -159,10 +159,15 @@ func (app *App) handleSearchSessions(writer http.ResponseWriter, request *http.R
 		return
 	}
 
-	sessions, err := app.conversations.SearchSessions(request.Context(), user.ID, request.URL.Query().Get("q"))
+	parameters := request.URL.Query()
+	sessions, err := app.conversations.searchSessions(request.Context(), user.ID, parameters.Get("q"), parameters.Get("sort"))
 	if err != nil {
 		if errors.Is(err, errSessionSearchQueryTooLong) {
 			writeError(writer, http.StatusBadRequest, "Search query is too long.")
+			return
+		}
+		if errors.Is(err, errInvalidSessionSearchSort) {
+			writeError(writer, http.StatusBadRequest, "Invalid search sort.")
 			return
 		}
 		writeError(writer, http.StatusInternalServerError, "Unable to search sessions.")

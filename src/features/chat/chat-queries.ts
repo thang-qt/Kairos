@@ -6,7 +6,10 @@ import type { ConversationTurn, HistoryResponse, SessionMeta } from './types'
 import type { ChatStatus, SessionSearchResult } from '@/lib/chat-backend'
 import { getChatBackend } from '@/lib/chat-backend'
 import { mapSessionCache } from './session-cache'
-import type { SessionPage } from '@/lib/chat-backend/contracts'
+import type {
+  SessionPage,
+  SessionSearchSort,
+} from '@/lib/chat-backend/contracts'
 
 export const chatQueryKeys = {
   sessions: ['chat', 'sessions', 'paged'] as const,
@@ -14,8 +17,11 @@ export const chatQueryKeys = {
     return ['chat', 'history', friendlyId, sessionKey] as const
   },
   sessionSearch: ['chat', 'session-search'] as const,
-  sessionSearchResults: function sessionSearchResults(query: string) {
-    return ['chat', 'session-search', query] as const
+  sessionSearchResults: function sessionSearchResults(
+    query: string,
+    sort: SessionSearchSort,
+  ) {
+    return ['chat', 'session-search', query, sort] as const
   },
 } as const
 
@@ -50,10 +56,11 @@ export function sessionListQueryOptions() {
 
 export async function fetchSessionSearch(
   query: string,
+  sort: SessionSearchSort,
   signal?: AbortSignal,
 ): Promise<Array<SessionSearchResult>> {
   await waitForSessionSearchDebounce(signal)
-  return getChatBackend().searchConversations(query, signal)
+  return getChatBackend().searchConversations(query, signal, sort)
 }
 
 function waitForSessionSearchDebounce(signal?: AbortSignal): Promise<void> {

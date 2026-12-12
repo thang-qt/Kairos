@@ -16,6 +16,7 @@ const (
 )
 
 var errSessionSearchQueryTooLong = errors.New("search query is too long")
+var errInvalidSessionSearchSort = errors.New("invalid session search sort")
 
 type SessionSearchResult struct {
 	Key          string `json:"key"`
@@ -33,6 +34,27 @@ func (service *ConversationService) SearchSessions(
 	userID string,
 	query string,
 ) ([]SessionSearchResult, error) {
+	return service.searchSessions(ctx, userID, query, "")
+}
+
+func (service *ConversationService) searchSessions(
+	ctx context.Context,
+	userID string,
+	query string,
+	sort string,
+) ([]SessionSearchResult, error) {
+	const relevance = "bm25(chat_session_search, 0.0, 0.0, 0.0, 0.0, 8.0, 1.0)"
+	order := relevance + ", chat_sessions.updated_at DESC, chat_sessions.id DESC, chat_session_search.rowid DESC"
+	switch sort {
+	case "", "relevance":
+	case "newest":
+		order = "chat_sessions.updated_at DESC, chat_sessions.id DESC, " + relevance + ", chat_session_search.rowid DESC"
+	case "oldest":
+		order = "chat_sessions.updated_at ASC, chat_sessions.id ASC, " + relevance + ", chat_session_search.rowid DESC"
+	default:
+		return nil, errInvalidSessionSearchSort
+	}
+
 	if utf8.RuneCountInString(query) > maxSessionSearchQueryRunes {
 		return nil, errSessionSearchQueryTooLong
 	}
@@ -71,7 +93,7 @@ func (service *ConversationService) SearchSessions(
 		WHERE
 			chat_session_search.user_id = ? AND
 			chat_session_search MATCH ?
-		ORDER BY bm25(chat_session_search, 0.0, 0.0, 0.0, 0.0, 8.0, 1.0), chat_sessions.updated_at DESC, chat_sessions.id DESC
+		ORDER BY `+order+`
 		LIMIT ?
 	`, maxSessionSearchSnippet, userID, sessionSearchFTSQuery(tokens), maxSessionSearchResults)
 	if err != nil {

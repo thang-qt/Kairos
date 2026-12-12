@@ -4,7 +4,11 @@ import { Fragment, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { ArrowDown01Icon, ArrowUp01Icon } from '@hugeicons/core-free-icons'
+import {
+  ArrowDown01Icon,
+  ArrowUp01Icon,
+  FilterHorizontalIcon,
+} from '@hugeicons/core-free-icons'
 import {
   Command,
   CommandCollection,
@@ -20,6 +24,9 @@ import {
   CommandSeparator,
 } from '@/components/ui/command'
 import { fetchSessionSearch, chatQueryKeys } from '../chat-queries'
+import { Select } from '@/components/ui/select'
+import type { SelectOption } from '@/components/ui/select'
+import type { SessionSearchSort } from '@/lib/chat-backend/contracts'
 import { getSessionDisplayTitle } from '../utils'
 
 type CommandSession = {
@@ -50,6 +57,12 @@ type CommandSessionProps = {
   onOpenChange: (open: boolean) => void
   onSelect: (session: CommandSession) => void
 }
+
+const sortOptions: ReadonlyArray<SelectOption<SessionSearchSort>> = [
+  { value: 'relevance', label: 'Relevance' },
+  { value: 'newest', label: 'Newest updated' },
+  { value: 'oldest', label: 'Oldest updated' },
+]
 
 function getSessionLabel(session: CommandSession) {
   return getSessionDisplayTitle(session)
@@ -106,11 +119,12 @@ function CommandSessionDialog({
   onSelect,
 }: CommandSessionProps) {
   const [value, setValue] = useState('')
+  const [sort, setSort] = useState<SessionSearchSort>('relevance')
   const query = value.trim()
   const sessionSearchQuery = useQuery({
-    queryKey: chatQueryKeys.sessionSearchResults(query),
+    queryKey: chatQueryKeys.sessionSearchResults(query, sort),
     queryFn: function searchSessions({ signal }) {
-      return fetchSessionSearch(query, signal)
+      return fetchSessionSearch(query, sort, signal)
     },
     enabled: query !== '',
     staleTime: 1000 * 60 * 5,
@@ -166,7 +180,22 @@ function CommandSessionDialog({
           onValueChange={setValue}
           mode="none"
         >
-          <CommandInput placeholder="Search sessions" />
+          <div className="flex items-center gap-2 pe-3 [&>div]:min-w-0 [&>div]:flex-1">
+            <CommandInput placeholder="Search sessions" />
+            <Select
+              label="Sort search results"
+              value={sort}
+              options={sortOptions}
+              onValueChange={setSort}
+              triggerIcon={
+                <HugeiconsIcon
+                  icon={FilterHorizontalIcon}
+                  size={20}
+                  strokeWidth={1.5}
+                />
+              }
+            />
+          </div>
           <CommandPanel className="flex min-h-0 flex-1 flex-col">
             {isSearching ? (
               <div className="h-72 min-h-0 flex items-center justify-center text-sm text-primary-600">

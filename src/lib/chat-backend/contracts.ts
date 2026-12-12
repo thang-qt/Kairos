@@ -145,6 +145,8 @@ export type SessionMeta = {
   settings?: ConversationSettings
 }
 
+export type SessionSearchSort = 'relevance' | 'newest' | 'oldest'
+
 export type SessionSearchResult = Pick<
   SessionMeta,
   'key' | 'friendlyId' | 'title' | 'derivedTitle' | 'label' | 'updatedAt'

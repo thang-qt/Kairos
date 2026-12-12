@@ -1,5 +1,6 @@
 'use client'
 
+import type { ReactNode } from 'react'
 import { Select as SelectPrimitive } from '@base-ui/react/select'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowDown01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
@@ -17,6 +18,7 @@ type SelectProps<T extends string> = {
   onValueChange: (value: T) => void
   // Accessible name for the trigger when no visible label points at it.
   label?: string
+  triggerIcon?: ReactNode
   id?: string
   disabled?: boolean
   className?: string
@@ -28,6 +30,7 @@ function Select<T extends string>({
   options,
   onValueChange,
   label,
+  triggerIcon,
   id,
   disabled = false,
   className,
@@ -45,19 +48,31 @@ function Select<T extends string>({
         id={id}
         aria-label={label}
         className={cn(
-          'flex h-9 min-w-0 items-center justify-between gap-2 rounded-lg border border-primary-200 bg-surface px-3 text-left text-sm text-primary-900 outline-none transition-colors hover:border-primary-300 focus-visible:border-primary-400 data-disabled:opacity-60 data-popup-open:border-primary-400',
+          'flex rounded-lg outline-none transition-colors data-disabled:opacity-60',
+          triggerIcon
+            ? 'size-9 shrink-0 items-center justify-center text-primary-700 hover:bg-primary-100 focus-visible:ring-2 focus-visible:ring-primary-400 data-popup-open:bg-primary-100'
+            : 'h-9 min-w-0 items-center justify-between gap-2 border border-primary-200 bg-surface px-3 text-left text-sm text-primary-900 hover:border-primary-300 focus-visible:border-primary-400 data-popup-open:border-primary-400',
           className,
         )}
       >
-        <SelectPrimitive.Value className="truncate" />
-        <SelectPrimitive.Icon className="shrink-0 text-primary-500">
-          <HugeiconsIcon icon={ArrowDown01Icon} size={16} strokeWidth={1.5} />
-        </SelectPrimitive.Icon>
+        {triggerIcon ?? (
+          <>
+            <SelectPrimitive.Value className="truncate" />
+            <SelectPrimitive.Icon className="shrink-0 text-primary-500">
+              <HugeiconsIcon
+                icon={ArrowDown01Icon}
+                size={16}
+                strokeWidth={1.5}
+              />
+            </SelectPrimitive.Icon>
+          </>
+        )}
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
         <SelectPrimitive.Positioner
           className="z-50 outline-none"
           sideOffset={4}
+          align={triggerIcon ? 'end' : undefined}
           alignItemWithTrigger={false}
         >
           <SelectPrimitive.Popup className="max-h-(--available-height) min-w-(--anchor-width) overflow-y-auto rounded-lg bg-primary-50 p-1 text-sm text-primary-900 shadow-lg outline outline-primary-900/10 transition-[opacity,scale] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">

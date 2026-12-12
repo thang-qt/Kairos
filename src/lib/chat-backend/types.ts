@@ -8,6 +8,7 @@ import type {
   HistoryResponse,
   SessionMeta,
   SessionSearchResult,
+  SessionSearchSort,
   ChatRequestAdvancedSettings,
   ConversationSettings,
   SessionPage,
@@ -231,6 +232,7 @@ export type ChatBackend = {
   searchConversations: (
     query: string,
     signal?: AbortSignal,
+    sort?: SessionSearchSort,
   ) => Promise<Array<SessionSearchResult>>
   getConversationHistory: (input: ChatHistoryInput) => Promise<HistoryResponse>
   createConversation: (
