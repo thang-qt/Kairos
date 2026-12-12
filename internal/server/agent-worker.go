@@ -83,11 +83,15 @@ func (sink *persistedGenerationSink) ModelResolved(model ProviderModel) error {
 		return errGenerationInactive
 	}
 
-	if model.ContextWindow > 0 {
-		if _, err := tx.Exec(`UPDATE chat_sessions SET context_tokens=? WHERE id=?`, model.ContextWindow, sink.session.ID); err != nil {
+	contextTokens := model.ContextWindow
+	if contextTokens <= 0 {
+		contextTokens = defaultContextTokens
+	}
+	if sink.session.ContextTokens != contextTokens {
+		if _, err := tx.Exec(`UPDATE chat_sessions SET context_tokens=? WHERE id=?`, contextTokens, sink.session.ID); err != nil {
 			return err
 		}
-		sink.session.ContextTokens = model.ContextWindow
+		sink.session.ContextTokens = contextTokens
 	}
 	if err := sink.service.refreshTurnExec(context.Background(), tx, sink.record.ID, "delta"); err != nil {
 		return err

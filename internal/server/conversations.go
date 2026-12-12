@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const defaultContextTokens = 32768
+const defaultContextTokens = 128_000
 
 var errChatSessionNotFound = errors.New("chat session not found")
 
