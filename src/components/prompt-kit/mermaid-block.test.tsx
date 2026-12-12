@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MermaidBlock } from './mermaid-block'
 
@@ -30,8 +37,67 @@ class PreviewWorker {
 
 describe('Mermaid toolbar', function () {
   afterEach(function () {
+    cleanup()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('keeps inline zoom separate from the expanded viewer', async function () {
+    vi.stubGlobal('Worker', PreviewWorker)
+    render(<MermaidBlock source="flowchart LR; A --> B" />)
+    const expand = await screen.findByRole('button', {
+      name: 'Expand Mermaid diagram',
+    })
+
+    expect(screen.queryByRole('group', { name: 'Diagram zoom' })).toBeNull()
+    const inlineViewport = screen.getByRole('region', {
+      name: 'Inline diagram viewport',
+    })
+    const inlineImage =
+      within(inlineViewport).getByRole<HTMLImageElement>('img')
+    const originalWidth = inlineImage.style.width
+    fireEvent.wheel(inlineViewport, { deltaY: -120 })
+    expect(inlineImage.style.width).toBe(originalWidth)
+    fireEvent.wheel(inlineViewport, { deltaY: -120, ctrlKey: true })
+    const zoomedWidth = inlineImage.style.width
+    expect(zoomedWidth).not.toBe(originalWidth)
+
+    fireEvent.click(expand)
+    const viewer = within(
+      await screen.findByRole('dialog', { name: 'Mermaid diagram' }),
+    )
+    expect(
+      viewer.getByRole('img', { name: 'Mermaid flowchart diagram' }),
+    ).toBeTruthy()
+
+    fireEvent.wheel(viewer.getByRole('region', { name: 'Diagram viewport' }), {
+      deltaY: -120,
+    })
+    expect(viewer.getByText('125%')).toBeTruthy()
+    fireEvent.click(viewer.getByRole('button', { name: 'Zoom out' }))
+    fireEvent.click(viewer.getByRole('button', { name: 'Zoom out' }))
+    expect(
+      viewer.getByRole('button', { name: /current zoom 75%/ }),
+    ).toBeTruthy()
+    fireEvent.click(viewer.getByRole('button', { name: /Reset diagram zoom/ }))
+    expect(
+      viewer.getByRole('button', { name: /current zoom 100%/ }),
+    ).toBeTruthy()
+
+    fireEvent.click(viewer.getByRole('button', { name: 'Zoom in' }))
+    fireEvent.click(
+      viewer.getByRole('button', { name: 'Close Mermaid viewer' }),
+    )
+    await waitFor(function checkClosed() {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(inlineImage.style.width).toBe(zoomedWidth)
+    fireEvent.click(expand)
+    expect(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: /current zoom 100%/,
+      }),
+    ).toBeTruthy()
   })
 
   it('copies the source without opening it, then switches between code and diagram', async function () {
