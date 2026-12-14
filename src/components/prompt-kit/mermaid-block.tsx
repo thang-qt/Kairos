@@ -153,7 +153,11 @@ function MermaidZoomControls({
   }
 
   return (
-    <div role="group" aria-label="Diagram zoom" className="flex items-center">
+    <div
+      role="group"
+      aria-label="Diagram zoom"
+      className="flex items-center [&>button]:pointer-coarse:min-h-11 [&>button]:pointer-coarse:min-w-11"
+    >
       <Button
         variant="ghost"
         size="icon-sm"
@@ -392,12 +396,21 @@ function MermaidViewer({ image }: { image: DiagramImage }) {
           strokeWidth={1.5}
         />
       </DialogTrigger>
-      <DialogContent className="flex h-[85dvh] w-[calc(100%-1.5rem)] max-w-7xl flex-col overflow-hidden sm:w-[calc(100%-3rem)]">
+      <DialogContent
+        viewportClassName="mermaid-viewer-viewport pointer-events-none fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center"
+        className="pointer-events-auto relative inset-auto flex h-full min-h-0 max-h-[85dvh] w-full max-w-7xl translate-x-0 translate-y-0 flex-col overflow-hidden"
+      >
         <DialogTitle className="sr-only">Mermaid diagram</DialogTitle>
         <div className="flex shrink-0 items-center justify-end gap-0.5 px-2 pt-2">
           <MermaidZoomControls zoom={zoom} onZoomChange={setZoom} />
           <DialogClose
-            render={<Button variant="ghost" size="icon-sm" />}
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="pointer-coarse:size-11"
+              />
+            }
             aria-label="Close Mermaid viewer"
             title="Close Mermaid viewer"
           >

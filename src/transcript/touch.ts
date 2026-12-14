@@ -20,6 +20,7 @@ export function installInteractions() {
   let startY = 0
   let scroller: HTMLElement | null = null
   let horizontal = false
+  let modalGesture = false
   let selected = false
   let reportedDirection = false
   function clearPress() {
@@ -41,11 +42,14 @@ export function installInteractions() {
       const touch = event.touches[0]
       startX = touch.clientX
       startY = touch.clientY
-      scroller = horizontalAncestor(event.target)
+      modalGesture = Boolean(
+        document.querySelector('[role="dialog"][data-open]'),
+      )
+      scroller = modalGesture ? null : horizontalAncestor(event.target)
       selected = Boolean(window.getSelection()?.toString())
       // Reserve a scrollable region until the direction is known. Report false for every other DOWN too.
       reportedDirection = false
-      reportHorizontal(Boolean(scroller), 'start')
+      reportHorizontal(modalGesture || Boolean(scroller), 'start')
       const element = event.target instanceof Element ? event.target : null
       const id =
         element?.closest<HTMLElement>('[data-message-id]')?.dataset.messageId
@@ -69,13 +73,15 @@ export function installInteractions() {
       const dy = event.touches[0].clientY - startY
       if (Math.hypot(dx, dy) > 10) clearPress()
       if (Math.abs(dx) < 6 || Math.abs(dx) <= Math.abs(dy)) return
-      const active = Boolean(
-        scroller &&
-        (dx > 0
-          ? scroller.scrollLeft > 1
-          : scroller.scrollLeft + scroller.clientWidth <
-            scroller.scrollWidth - 1),
-      )
+      const active =
+        modalGesture ||
+        Boolean(
+          scroller &&
+          (dx > 0
+            ? scroller.scrollLeft > 1
+            : scroller.scrollLeft + scroller.clientWidth <
+              scroller.scrollWidth - 1),
+        )
       if (!reportedDirection || active !== horizontal)
         reportHorizontal(active, 'move')
       reportedDirection = true
@@ -85,6 +91,7 @@ export function installInteractions() {
   function end() {
     clearPress()
     scroller = null
+    modalGesture = false
     reportHorizontal(false, 'end')
   }
   document.addEventListener('touchend', end, { passive: true })

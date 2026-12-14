@@ -26,7 +26,16 @@ export function receive(command: NativeCommand) {
   state = reduceTranscript(state, command)
   if (command.type === 'init' || command.type === 'scroll-policy')
     followBottom = state.scrollPolicy === 'bottom'
-  document.documentElement.className = `theme-${state.theme.palette} ${state.theme.mode}`
+  const root = document.documentElement
+  root.className = `theme-${state.theme.palette} ${state.theme.mode}`
+  if (command.type === 'init' || command.type === 'insets') {
+    // Dialogs are portaled outside the transcript and its padded scroll area.
+    root.style.setProperty('--transcript-inset-top', `${state.insets.top}px`)
+    root.style.setProperty(
+      '--transcript-inset-bottom',
+      `${state.insets.bottom}px`,
+    )
+  }
   listeners.forEach(function notify(listener) {
     listener()
   })

@@ -21,6 +21,25 @@
   isolation: isolate;
 }
 
+@layer components {
+  .mermaid-viewer-viewport {
+    --viewer-gutter: clamp(0.5rem, 2vw, 1.5rem);
+    padding-top: calc(
+      max(env(safe-area-inset-top, 0px), var(--transcript-inset-top, 0px)) +
+        var(--viewer-gutter)
+    );
+    padding-bottom: calc(
+      max(
+          env(safe-area-inset-bottom, 0px),
+          var(--transcript-inset-bottom, 0px)
+        ) +
+        var(--viewer-gutter)
+    );
+    padding-right: calc(env(safe-area-inset-right, 0px) + var(--viewer-gutter));
+    padding-left: calc(env(safe-area-inset-left, 0px) + var(--viewer-gutter));
+  }
+}
+
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant desktop (&:where([data-desktop], [data-desktop] *));
 

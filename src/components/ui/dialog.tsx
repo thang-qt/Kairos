@@ -24,16 +24,29 @@ function DialogTrigger({ className, ...props }: DialogTriggerProps) {
 
 type DialogContentProps = {
   className?: string
+  viewportClassName?: string
   children: React.ReactNode
 }
 
-function DialogContent({ className, children }: DialogContentProps) {
+function DialogContent({
+  className,
+  viewportClassName,
+  children,
+}: DialogContentProps) {
+  const popup = (
+    <Dialog.Popup className={cn(dialogPopupClassName, className)}>
+      {children}
+    </Dialog.Popup>
+  )
+
   return (
     <Dialog.Portal>
       <Dialog.Backdrop className={dialogBackdropClassName} />
-      <Dialog.Popup className={cn(dialogPopupClassName, className)}>
-        {children}
-      </Dialog.Popup>
+      {viewportClassName ? (
+        <Dialog.Viewport className={viewportClassName}>{popup}</Dialog.Viewport>
+      ) : (
+        popup
+      )}
     </Dialog.Portal>
   )
 }
