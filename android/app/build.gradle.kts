@@ -12,8 +12,8 @@ android {
         applicationId = "org.kairos.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.3.1"
+        versionCode = 8
+        versionName = "0.4.0"
     }
     signingConfigs.getByName("debug") {
         providers.environmentVariable("KAIROS_DEBUG_KEYSTORE").orNull?.let { path ->

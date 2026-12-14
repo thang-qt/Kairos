@@ -1,7 +1,7 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowUp02Icon } from '@hugeicons/core-free-icons'
-import type { Ref } from 'react'
+import type { ClipboardEvent, Ref } from 'react'
 
 import type { AttachmentFile } from '@/features/chat/components/composer/attachment-button'
 import {
@@ -10,7 +10,10 @@ import {
   PromptInputTextarea,
 } from '@/components/prompt-kit/prompt-input'
 import { Button } from '@/components/ui/button'
-import { AttachmentButton } from '@/features/chat/components/composer/attachment-button'
+import {
+  AttachmentButton,
+  prepareImageAttachment,
+} from '@/features/chat/components/composer/attachment-button'
 import { AttachmentPreviewList } from '@/features/chat/components/composer/attachment-preview'
 import { cn } from '@/lib/utils'
 import { shortcutTooltip } from '@/lib/shortcuts'
@@ -62,6 +65,8 @@ function ChatComposerComponent({
   const [attachments, setAttachments] = useState<Array<AttachmentFile>>([])
   const [attachmentGeneration, setAttachmentGeneration] = useState(0)
   const attachmentGenerationRef = useRef(0)
+  const [pendingPastes, setPendingPastes] = useState(0)
+  const pasteControllerRef = useRef<AbortController | null>(null)
   const promptRef = useRef<HTMLTextAreaElement | null>(null)
   useComposerShortcuts(promptRef, canStop, onStop)
   const valueRef = useRef('')
@@ -73,6 +78,9 @@ function ChatComposerComponent({
     })
   }, [])
   const reset = useCallback(() => {
+    pasteControllerRef.current?.abort()
+    pasteControllerRef.current = null
+    setPendingPastes(0)
     attachmentGenerationRef.current += 1
     setAttachmentGeneration(attachmentGenerationRef.current)
     if (setValueRef.current) {
@@ -94,6 +102,29 @@ function ChatComposerComponent({
   const handleFileSelect = useCallback((file: AttachmentFile) => {
     setAttachments((prev) => [...prev, file])
   }, [])
+  useLayoutEffect(function cancelPasteOnUnmount() {
+    return () => pasteControllerRef.current?.abort()
+  }, [])
+
+  async function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (disabled || awaitingApproval || event.defaultPrevented) return
+    const images = Array.from(event.clipboardData.files).filter((file) =>
+      file.type.startsWith('image/'),
+    )
+    if (images.length === 0) return
+
+    if (!event.clipboardData.getData('text/plain')) event.preventDefault()
+    const controller = (pasteControllerRef.current ??= new AbortController())
+    setPendingPastes((count) => count + 1)
+    try {
+      for (const image of images) {
+        if (controller.signal.aborted) break
+        await prepareImageAttachment(image, controller.signal, handleFileSelect)
+      }
+    } finally {
+      if (!controller.signal.aborted) setPendingPastes((count) => count - 1)
+    }
+  }
   const handleRemoveAttachment = useCallback((id: string) => {
     setAttachments((prev) => {
       const removed = prev.find((attachment) => attachment.id === id)
@@ -128,7 +159,7 @@ function ChatComposerComponent({
   )
 
   const handleSubmit = useCallback(() => {
-    if (disabled || canStop) return
+    if (disabled || canStop || pendingPastes > 0) return
     const body = valueRef.current.trim()
     // Allow submit if there's text OR valid attachments
     const validAttachments = attachments.filter((a) => !a.error && a.base64)
@@ -145,10 +176,11 @@ function ChatComposerComponent({
     disabled,
     focusPrompt,
     onSubmit,
+    pendingPastes,
     reset,
     setComposerValue,
   ])
-  const submitDisabled = disabled
+  const submitDisabled = disabled || pendingPastes > 0
 
   return (
     <div
@@ -179,6 +211,7 @@ function ChatComposerComponent({
               <AttachmentPreviewList
                 attachments={attachments}
                 onRemove={handleRemoveAttachment}
+                className="pt-2"
               />
             )}
             <div className="flex items-end gap-1 px-2 py-[9px]">
@@ -205,6 +238,7 @@ function ChatComposerComponent({
                 placeholder="Type a message…"
                 inputRef={promptRef}
                 onKeyDown={editLastMessageFromComposer}
+                onPaste={handlePaste}
                 className="pl-2 pr-1 flex-1"
               />
               {canStop && onStop ? (

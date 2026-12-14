@@ -1,0 +1,1 @@
+Paste copied images and screenshots into the chat composer on desktop and web. Attachment previews have more space above them.

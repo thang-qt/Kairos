@@ -319,6 +319,53 @@ function isAcceptedImage(file: File): boolean {
   return ACCEPTED_IMAGE_TYPES.includes(file.type)
 }
 
+export async function prepareImageAttachment(
+  file: File,
+  signal: AbortSignal,
+  onFileSelect: (attachment: AttachmentFile) => void,
+  isCurrent = isCurrentSelectionGeneration,
+): Promise<void> {
+  const attachment: AttachmentFile = {
+    id: randomUUID(),
+    file,
+    preview: null,
+    type: 'image',
+    base64: null,
+  }
+
+  if (!isAcceptedImage(file)) {
+    onFileSelect({
+      ...attachment,
+      error: 'Unsupported file type. Please use PNG, JPG, GIF, or WebP images.',
+    })
+    return
+  }
+  if (file.size > MAX_FILE_SIZE) {
+    onFileSelect({
+      ...attachment,
+      error: 'Image is too large. Maximum size is 10MB.',
+    })
+    return
+  }
+
+  try {
+    const encoded = await compressImage(file, signal)
+    if (signal.aborted || !isCurrent()) return
+    onFileSelect({
+      ...attachment,
+      file: encoded.file,
+      preview: URL.createObjectURL(encoded.file),
+      base64: encoded.base64,
+    })
+  } catch (error) {
+    if (signal.aborted || !isCurrent()) return
+    onFileSelect({
+      ...attachment,
+      error: error instanceof Error ? error.message : 'Failed to process image',
+    })
+  }
+}
+
 /**
  * Button component for attaching images to messages.
  *
@@ -356,60 +403,15 @@ export function AttachmentButton({
       processingRef.current?.abort()
       processingRef.current = null
 
-      const id = randomUUID()
-
-      // Validate file type
-      if (!isAcceptedImage(file)) {
-        onFileSelect({
-          id,
-          file,
-          preview: null,
-          type: 'image',
-          base64: null,
-          error:
-            'Unsupported file type. Please use PNG, JPG, GIF, or WebP images.',
-        })
-        return
-      }
-
-      // Validate file size
-      if (file.size > MAX_FILE_SIZE) {
-        onFileSelect({
-          id,
-          file,
-          preview: null,
-          type: 'image',
-          base64: null,
-          error: 'Image is too large. Maximum size is 10MB.',
-        })
-        return
-      }
-
       const controller = new AbortController()
       processingRef.current = controller
-      const generation = selectionGeneration
       try {
-        const encoded = await compressImage(file, controller.signal)
-        if (controller.signal.aborted || !isSelectionCurrent(generation)) return
-        const preview = URL.createObjectURL(encoded.file)
-
-        onFileSelect({
-          id,
-          file: encoded.file,
-          preview,
-          type: 'image',
-          base64: encoded.base64,
-        })
-      } catch (err) {
-        if (controller.signal.aborted || !isSelectionCurrent(generation)) return
-        onFileSelect({
-          id,
+        await prepareImageAttachment(
           file,
-          preview: null,
-          type: 'image',
-          base64: null,
-          error: err instanceof Error ? err.message : 'Failed to process image',
-        })
+          controller.signal,
+          onFileSelect,
+          () => isSelectionCurrent(selectionGeneration),
+        )
       } finally {
         if (processingRef.current === controller) processingRef.current = null
       }
