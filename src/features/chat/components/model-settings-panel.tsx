@@ -223,7 +223,7 @@ export function ModelSettingsPanel({
 
         <SettingCard
           label="Math tools"
-          description="Solve equations and unit conversions automatically."
+          description="Evaluate arithmetic and scientific expressions on your Kairos server."
           checked={value.mathTools}
           onCheckedChange={function handleCheckedChange(checked) {
             onChange({ mathTools: checked })

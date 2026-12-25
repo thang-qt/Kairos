@@ -54,6 +54,7 @@ assistant overlay. See [Android installation and usage](android/README.md).
 - [Import ChatGPT conversations](docs/conversation-import.md)
 - [Export conversations](docs/conversation-export.md)
 - [Connect remote MCP tools](docs/remote-mcp.md)
+- [Built-in math calculator: syntax and limits](docs/native-math-tools.md)
 - [Model information and pricing](docs/model-metadata.md)
 - [Contributing](CONTRIBUTING.md)
 

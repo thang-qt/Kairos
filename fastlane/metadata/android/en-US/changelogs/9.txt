@@ -1,0 +1,1 @@
+Updated Kairos servers now evaluate arithmetic and scientific expressions locally, without relying on the hosted math.js service. Math tool settings describe the new calculator scope.

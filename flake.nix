@@ -342,7 +342,7 @@
           pname = "kairos";
           inherit version src;
 
-          vendorHash = "sha256-L36XxizV7WqZSxWGjhizkSUzXMKXGMyVedZ4EQPTZ90=";
+          vendorHash = "sha256-hGRs80ZZ6dY0axgpmgDNXvpeJPmO3o+Tw1d+qk53qsU=";
           subPackages = [ "./cmd/kairosd" ];
 
           preBuild = ''

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -296,7 +297,13 @@ func (service *AgentRuntime) executeGeneration(
 			}
 			log.Printf("kairos: stage=tool_start run=%s call=%s", input.RunID, call.ID)
 			startedAt := time.Now()
-			toolResult, toolErr := toolRuntime.Execute(ctx, call)
+			var toolResult WebToolResult
+			var toolErr error
+			if strings.TrimSpace(call.Name) == mathEvalToolName && !input.Request.MathTools {
+				toolErr = errors.New("math_eval is disabled for this run")
+			} else {
+				toolResult, toolErr = toolRuntime.Execute(ctx, call)
+			}
 			if ctx.Err() != nil || errors.Is(toolErr, context.Canceled) {
 				return context.Canceled
 			}

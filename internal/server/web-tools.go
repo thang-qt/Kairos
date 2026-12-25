@@ -39,7 +39,6 @@ type webProvider interface {
 	Fetch(context.Context, string, int) (WebToolResult, error)
 }
 type WebToolRuntime struct {
-	httpClient         *http.Client
 	providers          map[string]webProvider
 	defaultProvider    string
 	searchMaxResults   int
@@ -98,7 +97,7 @@ func NewWebToolRuntime(config WebToolRuntimeConfig) *WebToolRuntime {
 			}
 		}
 	}
-	return &WebToolRuntime{httpClient: client, providers: providers, defaultProvider: defaultProvider, searchMaxResults: searchMax, fetchMaxCharacters: fetchMax}
+	return &WebToolRuntime{providers: providers, defaultProvider: defaultProvider, searchMaxResults: searchMax, fetchMaxCharacters: fetchMax}
 }
 func buildRuntimeTools(webSearchEnabled bool, mathToolsEnabled bool) []ProviderTool {
 	tools := make([]ProviderTool, 0, 3)
@@ -125,7 +124,7 @@ func (runtime *WebToolRuntime) Execute(ctx context.Context, call ProviderToolCal
 		args = parseToolCallArguments(call.ArgsJSON)
 	}
 	if strings.TrimSpace(call.Name) == mathEvalToolName {
-		return runtime.evalMathJS(ctx, strings.TrimSpace(stringFromAny(args["expr"])), intFromAny(args["precision"], 0))
+		return evalMath(ctx, args)
 	}
 	provider, err := runtime.provider(stringFromAny(args["provider"]))
 	if err != nil {

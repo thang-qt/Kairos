@@ -82,7 +82,7 @@ fun ConversationSettingsSheet(chat: ChatViewModel, onDismiss: () -> Unit) {
                 )
                 ToggleCard(
                     "Math tools",
-                    "Solve equations and unit conversions automatically.",
+                    "Evaluate arithmetic and scientific expressions on your Kairos server.",
                     mathTools,
                     onChange = { mathTools = it },
                 )

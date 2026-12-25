@@ -1,91 +1,69 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
+	"math"
 	"strings"
+
+	"github.com/thang/kairos/internal/mathtools"
 )
 
-const (
-	mathEvalToolName = "math_eval"
-	mathJSAPIURL     = "https://api.mathjs.org/v4/"
-)
+const mathEvalToolName = "math_eval"
 
 func buildMathTools() []ProviderTool {
-	return []ProviderTool{
-		{
-			Name:        mathEvalToolName,
-			Description: "Evaluate a mathematical expression using the math.js web service. Useful for arithmetic, algebraic expressions, units, matrices, complex numbers, and common math functions. The expression must be self-contained.",
-			Parameters: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"expr":      map[string]any{"type": "string", "description": "The math.js expression to evaluate, for example: 2*(7-3), 5.08 cm in inch, sin(45 deg)^2, det([-1, 2; 3, 1])."},
-					"precision": map[string]any{"type": "integer", "description": "Optional number of significant digits in the formatted output.", "minimum": 1, "maximum": 64},
-				},
-				"required": []string{"expr"},
+	return []ProviderTool{{
+		Name:        mathEvalToolName,
+		Description: "Evaluate a self-contained real-number mathematical expression locally. Supports exact integer and decimal/rational arithmetic, powers, common scientific functions, factorial and combinations. Trig uses radians; use rad(45) for degrees. No variables, units, matrices, complex numbers, or code execution.",
+		Parameters: map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"expr":      map[string]any{"type": "string", "maxLength": mathtools.MaxExpressionBytes, "description": "Mathematical expression, e.g. 2*(7-3), 15/100*240, sin(rad(45))^2, sqrt(81), log(100,10), combinations(10,3). Use explicit multiplication and ^ for power."},
+				"precision": map[string]any{"type": "integer", "description": "Optional significant digits for display. Exact arithmetic supports up to 64; floating-point functions up to 17.", "minimum": 1, "maximum": mathtools.MaxPrecision},
 			},
+			"required": []string{"expr"},
 		},
-	}
+	}}
 }
 
-func (runtime *WebToolRuntime) evalMathJS(ctx context.Context, expr string, precision int) (WebToolResult, error) {
-	if strings.TrimSpace(expr) == "" {
+func evalMath(ctx context.Context, args map[string]any) (WebToolResult, error) {
+	for key := range args {
+		if key != "expr" && key != "precision" {
+			return WebToolResult{}, fmt.Errorf("unknown math_eval argument %q", key)
+		}
+	}
+	expr, ok := args["expr"].(string)
+	if !ok || strings.TrimSpace(expr) == "" {
 		return WebToolResult{}, errors.New("math_eval expr is required")
 	}
-	payload := map[string]any{"expr": expr}
-	if precision > 0 {
-		payload["precision"] = clampInt(precision, 1, 64)
+	expr = strings.TrimSpace(expr)
+	precision := 0
+	if raw, supplied := args["precision"]; supplied {
+		if f, ok := raw.(float64); ok && (math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f < 1 || f > mathtools.MaxPrecision) {
+			return WebToolResult{}, errors.New("math_eval precision must be an integer between 1 and 64")
+		}
+		precision = intFromAny(raw, 0)
+		if precision < 1 || precision > mathtools.MaxPrecision {
+			return WebToolResult{}, errors.New("math_eval precision must be an integer between 1 and 64")
+		}
 	}
-	body, err := json.Marshal(payload)
+	result, err := mathtools.Evaluate(ctx, expr, precision)
 	if err != nil {
 		return WebToolResult{}, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, mathJSAPIURL, bytes.NewReader(body))
+	output := map[string]any{"expr": expr, "result": result.Value, "approximate": result.Approximate}
+	if result.Exact != "" {
+		output["exact"] = result.Exact
+	}
+	if result.Precision > 0 {
+		output["precision"] = result.Precision
+	}
+	content, err := json.Marshal(output)
 	if err != nil {
 		return WebToolResult{}, err
 	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := runtime.httpClient.Do(request)
-	if err != nil {
-		return WebToolResult{}, err
-	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 64*1024))
-	if err != nil {
-		return WebToolResult{}, err
-	}
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusBadRequest {
-		return WebToolResult{}, fmt.Errorf("math.js API error (%s): %s", response.Status, strings.TrimSpace(string(data)))
-	}
-	var decoded mathJSResponse
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return WebToolResult{}, fmt.Errorf("decode math.js response: %w", err)
-	}
-	if strings.TrimSpace(decoded.Error) != "" {
-		return WebToolResult{}, errors.New(strings.TrimSpace(decoded.Error))
-	}
-	if decoded.Result == nil {
-		return WebToolResult{}, errors.New("math.js returned no result")
-	}
-	result := stringFromAny(decoded.Result)
-	if result == "" {
-		encodedResult, _ := json.Marshal(decoded.Result)
-		result = string(encodedResult)
-	}
-	output := map[string]any{"expr": expr, "result": result}
-	if precision > 0 {
-		output["precision"] = clampInt(precision, 1, 64)
-	}
-	content, _ := json.Marshal(output)
 	return WebToolResult{Content: string(content), Details: output}, nil
-}
-
-type mathJSResponse struct {
-	Result any    `json:"result"`
-	Error  string `json:"error"`
 }
